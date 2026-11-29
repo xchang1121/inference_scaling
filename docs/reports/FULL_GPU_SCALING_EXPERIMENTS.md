@@ -1,365 +1,377 @@
-# Converged Multi-Stage Block-SMC Importance Sampling: Full GPU Inference-Scaling Study
+# 多阶段多粒子块级重要性采样：全量 GPU 推理期扩展实验报告
 
-> **Branch:** `exp/full-scaling-benchmark-gpu` (branched off converged `main` commit `1c897af`; core `src/` untouched)
-> **Hardware:** NVIDIA `A100-SXM4-80GB` (BF16, `vLLM 0.34.0`, FlashAttention-2, prefix caching & CUDA Graphs enabled)
-> **Scope:** 8 full-scale experiments across 5 complete reasoning & coding benchmarks (**2,281 problems per model**, plus **29,104 paired reward-pool completions** and **5 aligned Instruct/SFT-to-RL model triplets**).
-
----
-
-## Executive Summary
-
-This report presents a comprehensive GPU evaluation of `main`'s converged **Multi-Stage Block-SMC Conditional Importance Sampling (Converged IS)** algorithm, controlled exclusively by the three external scaling knobs `(M, K, S)` — candidate width `M`, lookahead rollouts `K`, and stage depth `S` — with hardware-aligned base block sizing $B_0$, adaptive pilot early-exit (`pilot_gate`), selective lookahead, straggler pruning, and automatic $P = 2$ multi-particle Block-SMC activation whenever $S \ge 3$ and $M \ge 4$.
-
-### Seven Core Empirical Findings
-
-1. **#1 Overall 5-Benchmark Macro Accuracy at Both 1.7B and 8B Scales (Exp 1):** Across all 2,281 full benchmark problems (`HumanEval+`, `LiveCodeBench`, `GPQA-Diamond`, `MATH-500`, `GSM8K`), verifier-free **`Converged IS (8:2:4, Self-Certainty)`** ranks **#1 overall** on both `Qwen3-1.7B` (**`47.87%`**, `+3.33 pp` over Base `44.54%`) and `Qwen3-8B` (**`62.40%`**, `+2.69 pp` over Base `59.71%`), outperforming `Best-of-8` (`47.70%` / `62.01%`), `Power Sampling` (`46.27%` / `60.31%`), and `Beam-4` (`47.13%` / `55.00%`).
-2. **Matches or Exceeds RL Checkpoints Across All 5 Aligned Instruct/SFT Triplets — Including Verifier-Free Parity with GRPO (Exp 2):** When applied to aligned Instruct or SFT backbones (rather than unaligned raw pretraining checkpoints), Converged IS matches or decisively surpasses dedicated RL checkpoints across coding (`Qwen2.5-Coder-7B-Instruct` → `85.37%` `HumanEval+` / `53.18%` macro vs. `AceCoder-RM` `49.94%` & `AceCoder-Rule` `51.13%`), math (`Qwen2.5-Math-7B-Instruct` → `83.40%` `MATH-500` / `96.51%` `GSM8K` vs. `SimpleRL-Zero` `73.00% / 85.90%`), cross-architecture Llama-3.1 RLVR (`Tulu-3-8B-SFT` + RM IS → **`51.60%` `MATH-500`**, `+21.40 pp` over SFT and **`+4.40 pp` above `Tulu-3-8B` RLVR**), general STEM (`Qwen2.5-7B-Instruct` → `80.20%` `MATH-500` / `35.35%` `GPQA-D` vs. `General-Reasoner-7B` `67.00% / 25.25%`), and an exact 1.5B GRPO pair where **zero-verifier** `Block-SMC IS (8:2:4, Consilience)` lifts `DeepSeek-R1-Distill-Qwen-1.5B` from `61.40%` to **`74.40%` (`+13.00 pp`)**, surpassing `DeepScaleR-1.5B-Preview` (`73.40%`) with no external verifier.
-3. **Optimal Width Sweet Spot & Pareto Dominance on MATH-500 (Exp 3 & Exp 5):** Sweeping `M ∈ {2, 4, 8, 12, 16}` at `(K=2, S=4)` on full `MATH-500` (`Qwen3-8B`) reveals a sharp Pareto peak at **`M=4` (auto `P=2`)**: **`77.60%` (`+5.20 pp`)** at `5,618` slots/q (`7.73×` Base, `4.54×` wall-clock), strictly dominating `Best-of-16` (`75.40%` at `10,638` slots/q), `Power Sampling` (`73.40%` at `7,863` slots/q), and `Beam-2/4` (`71.80% / 70.80%`).
-4. **Full-Benchmark Proof of the `S=2 (P=1) → S ≥ 3 (Auto P=2)` Block-SMC Phase Transition (Exp 4):** Deepening single-chain `P=1` search from `S=1` (`76.80%`) to `S=2` (`75.00%`, `-1.80 pp`) induces premature single-prefix lock-in. Automatically activating `P=2` Block-SMC at `S=3` (`76.00%`, only `+4.1%` more forward slots than `S=2`) and `S=4` (`76.60%`) recovers the accuracy drop and sustains monotonic stability through `S=6` (`76.60%`).
-5. **Zero-Verifier `Self-Certainty` Ties a Dedicated 7B Neural PRM on Full `MATH-500` (Exp 6):** Across **29,104 paired completions** (`500 × 16` on `MATH-500` + `1,319 × 16` on `GSM8K`), `Self-Certainty` achieves Global ROC-AUC **`0.8754`** on `MATH-500` — virtually identical to `Qwen2.5-Math-PRM-7B` (**`0.8773`**) — ties the 7B PRM in `BoN-16` (`77.00%` vs. `77.00%`), and outperforms it inside Converged IS (`76.60%` vs. `76.00%`) at zero extra VRAM. Upgrading the internal signal to `Self-Consistency Vote` pushes Converged IS (`8:2:4`) to **`79.60%` (`+7.20 pp`)**, capturing **50%** of the **`86.80%` (`+14.40 pp`)** Ground-Truth Oracle search ceiling (which itself surpasses independent `Pass@16` `85.20%` by `+1.60 pp`).
-6. **Higher Sampling Temperature Unlocks Larger IS Gains at Flat Overhead (Exp 7):** On `GPQA-Diamond` (198q, `Qwen3-8B`), increasing temperature from `T=0.50` to `T=1.20` degrades single-sample `Base` from `28.79%` to `24.24%` (`-4.55 pp`), yet **boosts Converged IS (`8:2:4 SC`) monotonically to its overall peak of `33.33%` (`+9.09 pp` over Base)** with nearly flat relative latency (`9.27×–9.68×`), confirming that broader proposal coverage benefits importance reweighting.
-7. **Largest Gains Under Tight Token Budgets & Self-Modulating Compute at Long Budgets (Exp 8):** Under tight generation limits (`max_new_tokens=512`), Converged IS achieves its widest margin on `MATH-500`: **`53.60%`** (`+6.60 pp` over Base `47.00%`, `+3.40 pp` over `Best-of-8` `50.20%`, `+5.40 pp` over `Beam-4` `48.20%`). At generous limits (`max_new_tokens=2048`), scaling up the hardware-aligned base block $B_0$ allows `pilot_gate` to early-exit easy/medium questions, causing Converged IS to use **fewer total forward token slots** at `L=2048` (`5.99M`, `10.02×` Base) than at `L=1024` (`6.41M`, `12.42×` Base) while reaching `84.80%` on `MATH-500`.
+> **实验代码分支**：`exp/full-scaling-benchmark-gpu`（基于已收敛的主分支提交 `1c897af` 创建，核心推理源码目录未作任何修改）  
+> **硬件与推理环境**：单卡 NVIDIA `A100-SXM4-80GB`（BF16 精度，推理引擎 `vLLM 0.34.0`，启用 FlashAttention-2、前缀缓存与 CUDA Graph 加速）  
+> **评测规模**：围绕推理期算力扩展开展 **8 项系统实验**，覆盖 **5 个完整官方基准测试集（每模型 2,281 道完整题目）**、**5 组对齐的指令微调/监督微调与强化学习模型对照**，以及 **29,104 条配对生成样本的奖励信号判别力分析**。
 
 ---
 
-## 1. Experimental Protocol, Benchmarks & Methodology
+## 内容提要
 
-### 1.1 Benchmarks & Exact Verification (2,281 Problems Total)
+本报告在 GPU 环境下对主分支收敛版**多阶段多粒子块级条件重要性采样**算法进行了全面评测。该算法对外仅暴露三个直观的算力扩展控制量——**每阶段候选分支数**、**每个候选的前瞻续写次数**与**最大重采样阶段数**；而在内部自动协同硬件页对齐的基础分块长度、简单题试探早退机制、选择性前瞻机制、长尾停滞轨迹剪枝机制，以及在阶段数不少于 3 且候选数不少于 4 时自动开启的**双粒子块级序贯蒙特卡洛重采样**（保留两条独立推理前缀粒子并行演化，避免单条前缀过早陷入局部死胡同）。
 
-All benchmarks are evaluated on their complete official test splits (never cherry-picked subsets) using deterministic offline verifiers validated via `--verify-datasets` (smoke-testing both positive solutions and malformed rejections) prior to every run:
+### 七项核心实证结论
 
-| Benchmark | Domain | Questions (`N`) | Verification Harness |
+1. **在 1.7B 与 8B 两种模型规模上均位列五个完整基准综合第一**：在全部 2,281 道题目（涵盖代码合成、竞赛编程、博士级科学问答、竞赛数学与小学应用题）上，不依赖任何外部奖励模型的**多阶段重要性采样（每阶段 8 候选、2 次前瞻、4 阶段，采用模型自置信度引导）**在 `Qwen3-1.7B` 上取得 **47.87%** 的五基准宏平均准确率（较单次常规采样提升 **3.33 个百分点**），在 `Qwen3-8B` 上取得 **62.40%**（较单次常规采样提升 **2.69 个百分点**），两档规模下均优于 8 路并行采样择优、幂分布采样以及 4 路束搜索。
+2. **在全部 5 组对齐的微调—强化学习对照中追平或超越强化学习模型，并在 1.5B 长思维链上实现“零外部验证器”反超**：只要基础模型具备常规的指令遵循或监督微调对齐能力，仅靠推理期扩展即可在编程、数学、通用理工科、跨架构 Llama-3.1 强化学习以及长思维链强化学习五类场景中追平或大幅超越专用强化学习模型。尤其在严格同源的 1.5B 长思维链强化学习对照中，**完全不使用外部验证器**的多阶段重要性采样将 `DeepSeek-R1-Distill-Qwen-1.5B` 在 `MATH-500` 上的准确率从 **61.40%** 提升至 **74.40%**（净增 **13.00 个百分点**），直接超过基于其进行组相对策略优化（GRPO）训练的 `DeepScaleR-1.5B-Preview`（**73.40%**）。在跨架构的 Llama-3.1 对照中，结合外部奖励模型的多阶段重要性采样将 `Tulu-3-8B` 监督微调模型在 `MATH-500` 上的准确率从 **30.20%** 推升至 **51.60%**，高出经可验证奖励强化学习（RLVR）训练的 `Tulu-3-8B` 成品模型 **4.40 个百分点**。
+3. **中等候选宽度即达最佳性价比，并在竞赛数学基准上全面支配其余基线**：在固定 2 次前瞻与 4 个阶段的条件下扫描候选数量（2、4、8、12、16），`Qwen3-8B` 在全部 500 道 `MATH-500` 题目上于 **4 候选（自动启用双粒子）** 处达到全场最高准确率 **77.60%**（较单次采样高 **5.20 个百分点**），平均单题耗时仅为单次采样的 **4.54 倍**、前向词元计算量为 **7.73 倍**；相比之下，16 路并行采样择优消耗了 **14.63 倍**前向词元计算量却停滞在 **75.40%**，幂分布采样消耗 **10.82 倍**计算量仅得 **73.40%**，束搜索甚至低于单次常规采样。
+4. **完整复现“单链两阶段退化、三阶段双粒子回升”的算法相变**：固定 8 候选、2 次前瞻，在 `MATH-500` 全部 500 道题上扫描阶段数（1、2、3、4、6）。当阶段数从 1 增加到 2（仍保持单条前缀演化）时，计算量增加 **84.7%**，准确率却因单条前缀过早锁死而下滑 **1.80 个百分点**（**76.80% → 75.00%**）；当阶段数增至 3 并自动开启双粒子块级重采样后，仅额外增加 **4.1%** 的前向词元计算量，准确率便立刻回升至 **76.00%**，在 4 阶段与 6 阶段稳定保持在 **76.60%**，直接验证了多粒子机制解决单链坍缩的核心价值。
+5. **零外部模型的自置信度指标在竞赛数学上追平 7B 专用过程奖励模型**：在 **29,104 条配对样本**（`MATH-500` 全部 500 题 × 16 条样本，`GSM8K` 全部 1,319 题 × 16 条样本）上，模型内置的**自置信度**在 `MATH-500` 上的全局判别度达到 **0.8754**，与 7B 参数量的专用数学过程奖励模型 `Qwen2.5-Math-PRM-7B`（**0.8773**）几乎完全一致；在 16 路采样择优中二者打平（均为 **77.00%**），嵌入多阶段重要性采样后自置信度还以零额外显存、近一半的耗时反超 7B 过程奖励模型（**76.60%** 对 **76.00%**）。若改用同样无需外部模型的**多数投票一致性**作为内部引导信号，多阶段重要性采样可进一步达到 **79.60%**（较单次采样提升 **7.20 个百分点**），捕获了理想真值上限（**86.80%**，高于独立 16 次采样的理论覆盖率 **85.20%**）中整整一半的可提升空间。
+6. **高采样温度反而显著放大重要性采样的精度收益，且相对开销保持恒定**：在 198 道博士级科学问答基准 `GPQA-Diamond` 上扫描采样温度（0.25、0.50、0.70、0.90、1.20），单次常规采样在温度升至 1.20 时因随机噪声加重而从峰值 **28.79%** 跌至 **24.24%**；但多阶段重要性采样借助更广的候选探索覆盖面，在温度 1.20 时反而攀升至全场最高 **33.33%**（超出单次常规采样 **9.09 个百分点**），而其相对单次采样的耗时倍率在全部五个温度点上都稳定维持在 **9.27 倍至 9.68 倍**之间。
+7. **紧缩输出长度下优势最为突出，宽松输出长度下计算量自适应收敛**：在最大输出长度分别为 512、1024、2048 词元的敏感性测试中，当输出长度严格受限于 **512 词元**时，多阶段重要性采样在 `MATH-500` 上取得全研究最大领先幅度——准确率达到 **53.60%**（超出单次采样 **6.60 个百分点**，超出 8 路并行采样择优 **3.40 个百分点**）；当最大输出长度放宽至 **2048 词元**时，由于基础分块长度随最大长度同步增大，大量中短题在试探阶段即完成早退，导致多阶段重要性采样在三个基准上的总前向词元计算量不升反降（从 1024 长度时的 **641 万**词元槽位降至 **599 万**词元槽位），同时将 `MATH-500` 准确率提升至 **84.80%**。
+
+---
+
+## 一、评测基准、对比方法与统计口径
+
+### 1.1 五个完整官方测试集（共 2,281 题）
+
+所有主表与消融实验均采用官方完整测试集（不抽取子集），并在每次实验前通过离线判题自检确保正确解通过、错误解被拒：
+
+| 基准测试集 | 任务领域 | 题目总数 | 离线验证方式 |
 | :--- | :--- | ---: | :--- |
-| **HumanEval+** | Python code synthesis | 164 | Isolated subprocess execution against full EvalPlus test suites (timeout-guarded) |
-| **LiveCodeBench** | Competitive programming | 100 | Offline stdin/stdout & functional sandbox across stratified difficulty (`25` easy / `30` medium / `45` hard) |
-| **GPQA-Diamond** | Graduate STEM (PhD-level MCQ) | 198 | Strict regex + normalized option extraction (`A/B/C/D`) |
-| **MATH-500** | Competition mathematics | 500 | `math_verify` symbolic equivalence (`SafeMATH500`, timeout-guarded) + normalized fallback |
-| **GSM8K** | Grade-school arithmetic CoT | 1,319 | Exact final numerical answer extraction & tolerance match |
-| **Total (Full Suite)** | **5 Benchmarks** | **2,281** | **100% deterministic offline evaluation** |
+| **HumanEval+** | Python 函数代码合成 | 164 | 隔离进程运行完整 EvalPlus 加强单元测试集（带超时保护） |
+| **LiveCodeBench** | 竞赛级算法编程 | 100 | 离线标准输入输出与函数沙箱判题（25 简单 / 30 中等 / 45 困难分层覆盖） |
+| **GPQA-Diamond** | 博士级物理/化学/生物多选题 | 198 | 严格格式匹配与标准化选项提取（A/B/C/D） |
+| **MATH-500** | 竞赛数学解答 | 500 | 符号数学等价验证器（带超时保护）与标准化兜底匹配 |
+| **GSM8K** | 小学多步算术应用题 | 1,319 | 最终数值精确提取与容差比对 |
+| **合计** | **五大推理与编程领域** | **2,281** | **100% 确定性离线自动判题** |
 
-### 1.2 Algorithm & Baselines
+### 1.2 评测方法与奖励引导信号说明
 
-- **Converged Multi-Stage Block-SMC IS (`is:M:K:S:<reward>`):** Unmodified `main` (`1c897af`) engine parameterized solely by `(M, K, S)`. Internally combines adaptive pilot gating (`pilot_gate`), selective lookahead (`selective_lookahead`), straggler pruning, ESS-adaptive reward temperature, and automatic $P = 2$ multi-particle Block-SMC when $S \ge 3$ and $M \ge 4$ (degenerating cleanly to $P = 1$ when $S \le 2$ or $M < 4$). Default sampling: `T=0.7`, `top_p=0.95`, `top_k=20`, `token_penalty=null`, `thinking_mode="disabled"` (`max_new_tokens=1024` unless varied in Exp 2 T3 / Exp 8).
-- **Reward Signals:**
-  - `self_certainty`: Temperature-normalized full-vocabulary KL divergence from uniform computed on-device pre-masking inside `GPULogprobWorker` (`scalar_self_certainty=true`), requiring zero extra model forward passes.
-  - `consilience`: Difference between final-window confidence and `1.5×` initial-window confidence (`top-5` logprobs only; prefix-cancellation property).
-  - `vote`: Self-consistency majority-vote density over extracted candidate answers (Exp 6).
-  - `neural`: Dedicated external reward/process-reward models (`Qwen2.5-Math-PRM-7B` for math, `AceCodeRM-7B` for coding, `Skywork-Reward-V2-Qwen3-8B` for general STEM / Llama-3.1).
-  - `oracle`: Ground-truth verifier oracle measuring the pure search upper bound of Block-SMC (Exp 6).
-- **Baselines:**
-  - `base`: Single-trajectory ancestral sampling under identical `(T, top_p, top_k)` settings.
-  - `beam:B`: Continuous sliding-pool early-stopping batched beam search (`B ∈ {2, 4, 8}`).
-  - `mh_power:4.0:256:4`: Metropolis-Hastings Power Sampling (`α = 4.0`, block size `256`, `4` MCMC steps per block) instrumented with `_CountingBackend` for exact forward token slots.
-  - `bon:N:<reward>`: Parallel Best-of-`N` sampling (`N ∈ {2, 4, 8, 16}`) ranked by the identical reward function.
+为了便于阅读，本报告全部采用清晰的中文名称指代每种算法与配置：
 
-### 1.3 Compute & Accounting Metrics
+- **单次常规采样**：按照统一采样参数（默认温度 `0.7`、核采样 `top_p = 0.95`、前 `20` 高概率词截断，关闭词表惩罚）独立生成 1 条完整回答，作为所有实验的基线。
+- **束搜索（束宽 2 / 4 / 8）**：采用持续滑动池与已完成路径早停优化的批量束搜索，在每一步按累计对数概率保留最高分的若干条轨迹。
+- **幂分布采样**：基于马尔可夫链蒙特卡洛（MCMC）的分块幂分布采样基线（目标锐化指数 `4.0`，分块大小 `256` 词元，每块迭代 `4` 步），并在推理后端精确记录其全部重算与拒绝采样消耗的前向词元槽位。
+- **并行采样择优（2 / 4 / 8 / 16 路）**：并行独立生成多条完整候选回答，按指定的奖励信号选出最高分的一条作为最终输出。
+- **多阶段重要性采样**：本仓库主分支收敛后的多阶段多粒子块级重要性采样算法。通过指定“候选数、前瞻次数、阶段数”控制探索预算：当阶段数不超过 2 或候选数少于 4 时运行单粒子演化；当阶段数不少于 3 且候选数不少于 4 时自动激活双粒子块级重采样，避免过早锁死单一前缀。除特殊说明外，基础评测均在关闭长思考标签、最大生成长度 1024 词元的常规对话模式下完成。
 
-Every arm records: (1) **Accuracy** (`correct / total`), (2) **Arm Wall-Clock Seconds** (total batch execution time at fixed concurrency) and **Mean Per-Problem Wall-Clock Seconds** (`pwall`), (3) **Forward Token Slots** (exact prefill + decode token slots consumed by the algorithm, plus raw engine slots when prefix/speculative reuse differs), and (4) **Total FLOPs** ($2 N_{\text{params}} \cdot \text{slots}$).
+实验中系统评估了五种引导打分信号：
+
+1. **自置信度（无需外部模型）**：在模型生成每个词元时，直接利用截断采样前的全词表概率分布计算与均匀分布之间的温度归一化散度，全程在显卡采样器内部完成，零额外前向开销、零额外显存。
+2. **末段置信增量（无需外部模型）**：仅需每个词元的前 5 个最高对数概率，用回答后段窗口的平均置信度减去 `1.5` 倍起始窗口的平均置信度。这种作差形式能天然抵消长思维链中共享前缀带来的常数偏移，特别适合超长推理轨迹，且可直接对接任意远程推理服务。
+3. **多数投票一致性（无需外部模型）**：对多条候选轨迹提取出的最终答案进行投票，以答案的多数一致度作为奖励（用于第六部分数学奖励对比）。
+4. **外部神经奖励模型 / 过程奖励模型**：分别按任务领域选用业界代表性开源打分模型——数学任务使用 `Qwen2.5-Math-PRM-7B`，编程任务使用 `AceCodeRM-7B`，通用理工科与 Llama-3.1 任务使用 `Skywork-Reward-V2-Qwen3-8B`。
+5. **理想真值裁判（理论上限）**：直接调用标准答案验证器为中间分支打分，用于衡量多阶段搜索框架本身的理论精度天花板。
+
+### 1.3 计算开销度量口径
+
+每项实验同时记录三类客观开销指标：
+- **整组总耗时与相对倍率**：在固定并发度下跑完整个测试集的实际墙钟耗时，及其相对单次常规采样的倍率；
+- **平均单题耗时**：单道题目从提交到返回最终答案的平均端到端耗时；
+- **前向词元计算量（槽位数）**：推理引擎实际执行预填充与逐步解码所消耗的精确词元总数（所有共享前缀缓存复用均按实际计算口径记账，可直接换算为浮点运算次数）。
 
 ---
 
-## 2. Experiment 1: Full 5-Benchmark Scaling Table (1.7B, 8B & 27B Reference)
+## 二、实验一：五个完整基准上的跨规模推理扩展对比
 
-All arms in Tables 1A and 1B were evaluated on `NVIDIA A100-SXM4-80GB` (BF16, `max_new_tokens=1024`, non-thinking mode) across all **2,281** problems.
+本实验在 `Qwen3-1.7B` 与 `Qwen3-8B` 两个开源模型上，对全部 **2,281 道完整测试题**（非思考模式、最大输出 1024 词元）系统对比了单次常规采样、束搜索、幂分布采样、并行采样择优以及多阶段重要性采样。同时，我们在表 1C 附列了本仓库前期在超长思维链（上下文 16,384 词元）下对 `Qwen3.8-27B` 的实测结果作为跨规模长推理参照。
 
-### Table 1A: `Qwen3-1.7B` (Full 5 Benchmarks, 2,281 Problems)
+### 表 1A：`Qwen3-1.7B` 在五个完整基准上的评测结果（共 2,281 题）
 
-| Method | HumanEval+ (164) | LiveCodeBench (100) | GPQA-D (198) | MATH-500 (500) | GSM8K (1,319) | **5-Bench Macro** | Total Solved | Wall (× Base) | Slots (× Base) |
+| 推理方法 | HumanEval+ (164 题) | LiveCodeBench (100 题) | GPQA-Diamond (198 题) | MATH-500 (500 题) | GSM8K (1,319 题) | **五基准宏平均** | 累计答对题数 | 总耗时（相对基线） | 前向词元量（相对基线） |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Base` | 48.17% | 14.00% | 15.15% | 65.40% | 79.98% | **44.54%** | 1,505 / 2,281 | 163.2s (`1.00×`) | 1.22M (`1.00×`) |
-| `Power Sampling` (`mh_power`) | 53.05% | 13.00% | 19.19% | 66.20% | 79.91% | **46.27%** | 1,523 / 2,281 | 1,198.6s (`7.35×`) | —\* |
-| `Beam-4` | **61.59%** | **14.00%** | 15.15% | 64.40% | 80.52% | **47.13%** | 1,529 / 2,281 | 10,059.8s (`61.66×`) | 6.49M (`5.33×`) |
-| `Best-of-8 (Consilience)` | 43.90% | 13.00% | **20.20%** | 66.40% | 82.71% | **45.24%** | 1,548 / 2,281 | 679.8s (`4.17×`) | 7.93M (`6.51×`) |
-| `Converged IS 4:2:2 (Cons)` | 43.90% | 11.00% | 14.65% | 67.80% | 82.41% | **43.95%** | 1,538 / 2,281 | 585.2s (`3.59×`) | 6.20M (`5.09×`) |
-| `Converged IS 8:2:4 (Cons)` | 45.12% | 13.00% | 19.70% | 65.20% | 83.17% | **45.24%** | 1,549 / 2,281 | 1,391.4s (`8.53×`) | 13.43M (`11.02×`) |
-| `Converged IS 4:2:2 (SC)` | 51.83% | **14.00%** | **20.20%** | 66.60% | 82.41% | **47.01%** | 1,559 / 2,281 | **595.5s (`3.65×`)** | **6.29M (`5.16×`)** |
-| `Best-of-8 (SC)` | 56.10% | **14.00%** | 16.16% | 68.00% | **84.23%** | **47.70%** | **1,589 / 2,281** | 667.0s (`4.09×`) | 8.03M (`6.59×`) |
-| **`Converged IS 8:2:4 (SC)`** | 57.32% | 13.00% | 16.67% | **68.60%** | 83.78% | **47.87% (+3.33 pp)** | 1,588 / 2,281 | 1,512.7s (`9.27×`) | 14.55M (`11.94×`) |
+| 单次常规采样（基线） | 48.17% | 14.00% | 15.15% | 65.40% | 79.98% | **44.54%** | 1,505 / 2,281 | 163.2 秒（1.00 倍） | 122 万（1.00 倍） |
+| 幂分布采样 | 53.05% | 13.00% | 19.19% | 66.20% | 79.91% | **46.27%** | 1,523 / 2,281 | 1,198.6 秒（7.35 倍） | 未统计\* |
+| 束搜索（束宽 4） | **61.59%** | **14.00%** | 15.15% | 64.40% | 80.52% | **47.13%** | 1,529 / 2,281 | 10,059.8 秒（61.66 倍） | 649 万（5.33 倍） |
+| 并行采样择优（8 路，末段置信增量） | 43.90% | 13.00% | **20.20%** | 66.40% | 82.71% | **45.24%** | 1,548 / 2,281 | 679.8 秒（4.17 倍） | 793 万（6.51 倍） |
+| 多阶段重要性采样（4 候选、2 次前瞻、2 阶段，末段置信增量） | 43.90% | 11.00% | 14.65% | 67.80% | 82.41% | **43.95%** | 1,538 / 2,281 | 585.2 秒（3.59 倍） | 620 万（5.09 倍） |
+| 多阶段重要性采样（8 候选、2 次前瞻、4 阶段，末段置信增量） | 45.12% | 13.00% | 19.70% | 65.20% | 83.17% | **45.24%** | 1,549 / 2,281 | 1,391.4 秒（8.53 倍） | 1,343 万（11.02 倍） |
+| 多阶段重要性采样（4 候选、2 次前瞻、2 阶段，自置信度） | 51.83% | **14.00%** | **20.20%** | 66.60% | 82.41% | **47.01%** | 1,559 / 2,281 | **595.5 秒（3.65 倍）** | **629 万（5.16 倍）** |
+| 并行采样择优（8 路，自置信度） | 56.10% | **14.00%** | 16.16% | 68.00% | **84.23%** | **47.70%** | **1,589 / 2,281** | 667.0 秒（4.09 倍） | 803 万（6.59 倍） |
+| **多阶段重要性采样（8 候选、2 次前瞻、4 阶段，自置信度）** | 57.32% | 13.00% | 16.67% | **68.60%** | 83.78% | **47.87%（+3.33 百分点）** | 1,588 / 2,281 | 1,512.7 秒（9.27 倍） | 1,455 万（11.94 倍） |
 
-*\*Note: `Qwen3-1.7B` `mh_power` ran prior to adding `_CountingBackend` instrumentation (which is logged in full on `Qwen3-8B` below); `Qwen3-1.7B` `Beam-4` wall-clock reflects the pre-batched baseline loop prior to our continuous sliding-pool batching optimization.*
+*\*注：`Qwen3-1.7B` 的幂分布采样运行于增加底层前向槽位计数器之前（在下方 `Qwen3-8B` 表格中已完整记录精确前向词元量）；该表的束搜索耗时为引入连续批处理早停优化前的早期实现结果。*
 
-### Table 1B: `Qwen3-8B` (Full 5 Benchmarks, 2,281 Problems)
+### 表 1B：`Qwen3-8B` 在五个完整基准上的评测结果（共 2,281 题）
 
-| Method | HumanEval+ (164) | LiveCodeBench (100) | GPQA-D (198) | MATH-500 (500) | GSM8K (1,319) | **5-Bench Macro** | Total Solved | Wall (× Base) | Slots (× Base) |
+| 推理方法 | HumanEval+ (164 题) | LiveCodeBench (100 题) | GPQA-Diamond (198 题) | MATH-500 (500 题) | GSM8K (1,319 题) | **五基准宏平均** | 累计答对题数 | 总耗时（相对基线） | 前向词元量（相对基线） |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Beam-4` | 68.29% | 27.00% | 23.23% | 70.80% | 85.67% | **55.00% (-4.71 pp)** | 1,669 / 2,281 | 10,574.3s (`23.21×`) | 4.87M (`3.92×`) |
-| `Base` | **79.88%** | 26.00% | 26.77% | 72.40% | 93.48% | **59.71%** | 1,805 / 2,281 | 455.5s (`1.00×`) | 1.24M (`1.00×`) |
-| `Best-of-8 (Consilience)` | 79.27% | 27.00% | 26.77% | 73.00% | 93.86% | **59.98%** | 1,813 / 2,281 | 1,485.6s (`3.26×`) | 8.14M (`6.56×`) |
-| `Power Sampling` (`mh_power`) | 78.66% | 28.00% | 27.78% | 73.40% | 93.71% | **60.31%** | 1,815 / 2,281 | 3,440.5s (`7.55×`) | 11.08M (`8.93×`) |
-| `Converged IS 8:2:4 (Cons)` | **79.88%** | 27.00% | 28.28% | 73.20% | **94.62%** | **60.60%** | 1,828 / 2,281 | 2,902.3s (`6.37×`) | 14.20M (`11.45×`) |
-| `Converged IS 4:2:2 (SC)` | 78.05% | 26.00% | 29.29% | 75.60% | 94.47% | **60.68%** | 1,836 / 2,281 | **1,324.1s (`2.91×`)** | **6.65M (`5.36×`)** |
-| `Best-of-8 (SC)` | 78.05% | 29.00% | **33.33%** | 75.60% | 94.09% | **62.01%** | 1,842 / 2,281 | 1,444.1s (`3.17×`) | 8.12M (`6.54×`) |
-| **`Converged IS 8:2:4 (SC)`** | 79.27% | **30.00%** | 31.82% | **76.60%** | 94.31% | **62.40% (+2.69 pp)** | **1,850 / 2,281** | 3,298.5s (`7.24×`) | 15.35M (`12.38×`) |
+| 束搜索（束宽 4） | 68.29% | 27.00% | 23.23% | 70.80% | 85.67% | **55.00%（-4.71 百分点）** | 1,669 / 2,281 | 10,574.3 秒（23.21 倍） | 487 万（3.92 倍） |
+| 单次常规采样（基线） | **79.88%** | 26.00% | 26.77% | 72.40% | 93.48% | **59.71%** | 1,805 / 2,281 | 455.5 秒（1.00 倍） | 124 万（1.00 倍） |
+| 并行采样择优（8 路，末段置信增量） | 79.27% | 27.00% | 26.77% | 73.00% | 93.86% | **59.98%** | 1,813 / 2,281 | 1,485.6 秒（3.26 倍） | 814 万（6.56 倍） |
+| 幂分布采样 | 78.66% | 28.00% | 27.78% | 73.40% | 93.71% | **60.31%** | 1,815 / 2,281 | 3,440.5 秒（7.55 倍） | 1,108 万（8.93 倍） |
+| 多阶段重要性采样（8 候选、2 次前瞻、4 阶段，末段置信增量） | **79.88%** | 27.00% | 28.28% | 73.20% | **94.62%** | **60.60%** | 1,828 / 2,281 | 2,902.3 秒（6.37 倍） | 1,420 万（11.45 倍） |
+| 多阶段重要性采样（4 候选、2 次前瞻、2 阶段，自置信度） | 78.05% | 26.00% | 29.29% | 75.60% | 94.47% | **60.68%** | 1,836 / 2,281 | **1,324.1 秒（2.91 倍）** | **665 万（5.36 倍）** |
+| 并行采样择优（8 路，自置信度） | 78.05% | 29.00% | **33.33%** | 75.60% | 94.09% | **62.01%** | 1,842 / 2,281 | 1,444.1 秒（3.17 倍） | 812 万（6.54 倍） |
+| **多阶段重要性采样（8 候选、2 次前瞻、4 阶段，自置信度）** | 79.27% | **30.00%** | 31.82% | **76.60%** | 94.31% | **62.40%（+2.69 百分点）** | **1,850 / 2,281** | 3,298.5 秒（7.24 倍） | 1,535 万（12.38 倍） |
 
-### Table 1C: `Qwen3.8-27B` Long-CoT (`context_window=16384`) Reference Rows
+### 表 1C：超长思维链参照——`Qwen3.8-27B`（16,384 上下文长度，昇腾 910B3 双卡实测）
 
-For cross-scale reference in the long-horizon thinking regime (`16k` context), we include the verified Ascend 910B3 TP=2 (BF16) paired 48-problem hard-subset (`LiveCodeBench 24` + `MATH-500 L5 24`) and 88-problem 4-benchmark results from [CONVERGED_IS_NPU_GPU_RESULTS.md](./CONVERGED_IS_NPU_GPU_RESULTS.md):
+为对照长思维链（数千至上万词元深度思考）场景下的表现，下表摘录自本仓库前期跨硬件评测报告 [CONVERGED_IS_NPU_GPU_RESULTS.md](./CONVERGED_IS_NPU_GPU_RESULTS.md) 中经过配对验证的高难题目集（24 道 LiveCodeBench 难题与 24 道 MATH-500 五级难题，共 48 题）及四基准 88 题配对结果：
 
-| `Qwen3.8-27B` Arm (Thinking, `16k` Context) | Evaluation Suite | LCB (24) | MATH-500 L5 (24) | Macro Avg | Paired `+W/-L` | Wall (× Base) | Slots (× Base) |
+| `Qwen3.8-27B` 长思维链配置 | 评测题集 | LiveCodeBench (24 题) | MATH-500 五级难题 (24 题) | 综合宏平均 | 配对胜负（胜 / 负） | 总耗时倍率 | 前向词元倍率 |
 | :--- | :--- | ---: | ---: | ---: | :---: | ---: | ---: |
-| `Base` | 48-q Hard Paired | 70.8% | 91.7% | **81.25%** | — | `1.00×` | `1.00×` |
-| `Converged IS 4:2:2 (SC)` (`adapt_v2_k2_sc`) | 88-q 4-Bench Paired | **79.2%** | 83.3% (L5) | **88.02%** (vs 85.42%) | `+3 / -1` | `2.03×` | — |
-| `Converged IS 8:2:4 (SC, P=2)` | 48-q Hard Paired | **79.2%** | 87.5% | **83.33%** | `+2 / -1` | `3.14×` | `13.12×` |
-| **`Converged IS 8:2:4 (Cons, P=2)`** | **48-q Hard Paired** | **79.2%** | **91.7%** | **85.42% (+4.17 pp)** | **`+2 / -0`** | **`2.86×`** | **`11.41×`** |
+| 单次常规采样（基线） | 48 题高难配对 | 70.8% | 91.7% | **81.25%** | — | 1.00 倍 | 1.00 倍 |
+| 多阶段重要性采样（4 候选、2 次前瞻、2 阶段，自置信度） | 88 题四基准配对 | **79.2%** | 83.3% | **88.02%**（基线 85.42%） | +3 / -1 | 2.03 倍 | — |
+| 多阶段重要性采样（8 候选、2 次前瞻、4 阶段双粒子，自置信度） | 48 题高难配对 | **79.2%** | 87.5% | **83.33%** | +2 / -1 | 3.14 倍 | 13.12 倍 |
+| **多阶段重要性采样（8 候选、2 次前瞻、4 阶段双粒子，末段置信增量）** | **48 题高难配对** | **79.2%** | **91.7%** | **85.42%（+4.17 百分点）** | **+2 / -0（零回退）** | **2.86 倍** | **11.41 倍** |
 
-### Key Takeaways from Experiment 1
+### 实验一分析与发现
 
-- **Consistent #1 Macro Scaling:** `Converged IS (8:2:4, SC)` achieves the highest 5-benchmark macro accuracy on both `Qwen3-1.7B` (`47.87%`) and `Qwen3-8B` (`62.40%`), beating `Power Sampling` (`+1.60 pp` at 1.7B, `+2.09 pp` at 8B) while actually running **faster** in wall-clock than `Power Sampling` on `Qwen3-8B` (`3,298.5s` vs. `3,440.5s`) and using fewer raw engine forward slots (`17.32M` vs. `19.91M`).
-- **Low-Latency Sweet Spot:** Even the compact `Converged IS (4:2:2, SC)` configuration (`2.91×` Base wall-clock, `5.36×` slots on 8B) beats `Power Sampling` (`60.68%` vs. `60.31%`) at **2.6× lower wall-clock latency** (`1,324.1s` vs. `3,440.5s`) and **40% fewer forward slots**.
-- **Beam Search Collapse on Strong Reasoning Models:** While `Beam-4` helps short `HumanEval+` synthesis on the weak `1.7B` model (`61.59%`), on `Qwen3-8B` it suffers severe sequence-probability length/mode bias, collapsing **`-4.71 pp` below `Base`** (`55.00%` vs. `59.71%`, `-11.59 pp` on `HumanEval+`, `-7.81 pp` on `GSM8K`) at `23.21×` Base wall-clock.
-- **Short Non-Thinking vs. Long-CoT Reward Regime:** On `1024`-token non-thinking trajectories (`Qwen3-1.7B/8B`), full-vocabulary `Self-Certainty` decisively outperforms `Consilience` (`62.40%` vs. `60.60%` on 8B; `47.87%` vs. `45.24%` on 1.7B) because `Consilience`'s `-1.5×` initial-window subtraction cancels signal on concise solutions. Conversely, on `3k–16k` long-CoT trajectories (`DeepSeek-R1-Distill-1.5B` in Exp 2 and `Qwen3.8-27B` in Table 1C), `Consilience` cancels shared-prefix dilution and achieves zero-regression peak scaling.
+- **两档参数规模一致登顶**：在 `Qwen3-1.7B` 与 `Qwen3-8B` 上，采用自置信度引导的多阶段重要性采样（8 候选、2 次前瞻、4 阶段）均夺得五基准宏平均第一名，分别超出幂分布采样 **1.60** 与 **2.09 个百分点**。在 `Qwen3-8B` 上，它的实际总耗时甚至**短于**幂分布采样（3,298.5 秒对 3,440.5 秒），底层引擎真实前向词元槽位也更低（1,732 万对 1,991 万）。
+- **低时延轻量档极具实用价值**：在 `Qwen3-8B` 上，仅使用 4 候选、2 次前瞻、2 阶段的轻量档多阶段重要性采样（耗时仅为单次采样的 **2.91 倍**），综合精度（**60.68%**）便已超过耗时 **7.55 倍**的幂分布采样（**60.31%**），提速达 **2.6 倍**且节省 **40%** 前向计算量。
+- **束搜索在强推理模型上严重退化**：束搜索虽在较弱的 1.7B 模型短代码题上有所助益，但在 `Qwen3-8B` 上因序列概率长度偏置和模式坍缩导致全面退化，五基准宏平均反而比单次采样**暴跌 4.71 个百分点**（`HumanEval+` 暴跌 11.59 个百分点，`GSM8K` 暴跌 7.81 个百分点），且耗时高达单次采样的 **23.21 倍**。
+- **两种无验证器奖励存在清晰的适用边界**：在 1024 词元以内的常规简短回答中，全词表**自置信度**全面胜过**末段置信增量**（8B 上 62.40% 对 60.60%，1.7B 上 47.87% 对 45.24%），因为短回答中扣除起始窗口会误伤有效信号；而在 3,000 至 16,384 词元的超长思维链场景下（见下节 1.5B 长思维链实验与上表 27B 结果），**末段置信增量**天然抵消了漫长共享前缀的分数稀释，反而以更低计算量实现最高精度与零回退。
 
 ---
 
-## 3. Experiment 2: Test-Time Scaling vs. Reinforcement Learning Parity
+## 三、实验二：推理期扩展与强化学习后训练的等效性对比
 
-To test whether inference-time scaling can match or surpass dedicated RL post-training without updating model weights, we evaluate **5 aligned Instruct/SFT-to-RL triplets** spanning coding, mathematics, long-CoT GRPO, cross-architecture Llama-3.1 RLVR, and general STEM, plus **1 raw-base boundary ablation** (`Qwen2.5-Math-7B` base).
+为检验“不更新任何模型权重，仅增加推理期计算”能否追平甚至超越经过专门强化学习后训练的成品模型，我们构建了 **5 组对齐的微调—强化学习模型对照**，覆盖代码生成、竞赛数学、长思维链组相对策略优化（GRPO）、跨架构 Llama-3.1 可验证奖励强化学习（RLVR）以及通用理工科推理五大方向；同时补充 **1 组原始预训练基座边界对照**，以揭示基础模型指令对齐的前提条件。
 
-![Test-Time Scaling vs. RL Parity Across Five Aligned Triplets](../assets/full_eval/fig1_rl_parity.png)
-*Figure 1: Converged IS (both verifier-free and with a domain neural RM/PRM) vs. dedicated RL checkpoints across five aligned Instruct/SFT-to-RL model triplets (plus raw-base boundary ablation on the right of panel 2).*
+![推理期扩展与强化学习后训练在五组对齐模型上的对比](../assets/full_eval/fig1_rl_parity.png)  
+*图 1：五组对齐微调—强化学习模型对照（涵盖编程、数学、1.5B 长思维链、Llama-3.1 跨架构与通用理工科）以及原始未微调基座的边界对照。图中 `Base` 为单次常规采样，`IS (VF)` 为无外部验证器的多阶段重要性采样，`IS (RM/PRM)` 与 `BoN-8 (RM/PRM)` 为结合对应领域外部奖励模型的多阶段重要性采样与 8 路并行采样择优，最右侧柱体为对应的强化学习成品模型。*
 
-### Table 2: Complete Experiment 2 Results (5 Aligned Triplets + 1 Raw-Base Ablation)
+### 表 2：五组对齐微调—强化学习对照与原始基座边界实验完整结果
 
-| Triplet & Domain | Model / Scaling Arm | Bench 1 | Bench 2 | Macro Avg | Notes / Verifier |
+| 对照领域与评测基准 | 模型与推理策略 | 基准一准确率 | 基准二准确率 | 双基准宏平均 | 外部打分模型与说明 |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| **T1: Coding 7B** (`HE+` 164 / `LCB` 100) | `Qwen2.5-Coder-7B-Inst` (`Base`) | 79.88% | 14.00% | **46.94%** | Instruct backbone |
-| | `Qwen2.5-Coder-7B-Inst` + `IS 4:2:2 (Cons)` | 81.71% | 13.00% | **47.35%** | Verifier-free |
-| | `Qwen2.5-Coder-7B-Inst` + `IS 8:2:4 (Cons)` | 82.93% | 17.00% | **49.96%** | Verifier-free ≈ `AceCoder-RM` |
-| | `Qwen2.5-Coder-7B-Inst` + `BoN-8 (RM)` | 83.54% | **23.00%** | **53.27%** | `AceCodeRM-7B` |
-| | **`Qwen2.5-Coder-7B-Inst` + `IS 8:2:4 (RM)`** | **85.37%** | 21.00% | **53.18%** | **`+5.49 pp` HE+ over RL** |
-| | `AceCoder-7B-RM` *(RL)* | 79.88% | 20.00% | **49.94%** | RL baseline |
-| | `AceCoder-7B-Rule` *(RL)* | 79.27% | **23.00%** | **51.13%** | RL baseline |
-| **T2: Math 7B Inst** (`MATH` 500 / `GSM` 1,319) | `Qwen2.5-Math-7B-Inst` (`Base`) | 77.80% | 94.84% | **86.32%** | Instruct backbone |
-| | `Qwen2.5-Math-7B-Inst` + `IS 4:2:2 (Cons)` | 80.40% | 96.36% | **88.38%** | Verifier-free |
-| | `Qwen2.5-Math-7B-Inst` + `IS 8:2:4 (Cons)` | 82.20% | 96.29% | **89.24%** | Verifier-free (`+8.68 pp` > RL) |
-| | `Qwen2.5-Math-7B-Inst` + `BoN-8 (PRM)` | **84.40%** | **96.74%** | **90.57%** | `Qwen2.5-Math-PRM-7B` |
-| | `Qwen2.5-Math-7B-Inst` + `IS 8:2:4 (PRM)` | 83.40% | 96.51% | **89.96%** | `Qwen2.5-Math-PRM-7B` |
-| | `SimpleRL-Zero-7B` *(RL)* | 73.00% | 85.90% | **79.45%** | RL from raw base |
-| | `Eurus-2-PRIME-7B` *(RL)* | 70.60% | 90.52% | **80.56%** | RL from SFT |
-| **T2-Boundary: Raw Base** (`MATH` / `GSM`) | `Qwen2.5-Math-7B` (Raw Base) | 19.00% | 72.63% | **45.82%** | Unaligned pretrain ckpt |
-| | Raw Base + `IS 4:2:2` / `8:2:4 (Cons)` | 13.60% / 11.40% | 77.33% / 76.80% | **45.47% / 44.10%** | Format/stop-token noise |
-| | Raw Base + `BoN-8 (PRM)` / `IS 8:2:4 (PRM)` | 39.40% / 33.80% | **87.72%** / 82.64% | **63.56% / 58.22%** | Beats `SimpleRL-Zero` on GSM |
-| **T3: Exact 1.5B GRPO** (`MATH-500`, `L=3072`) | `DeepSeek-R1-Distill-Qwen-1.5B` (`Base`) | 61.40% | — | **61.40%** | Exact GRPO pre-RL ckpt |
-| | `DS-R1-1.5B` + `IS 4:2:2 (Cons)` | 69.60% | — | **69.60%** | Verifier-free (`+8.20 pp`) |
-| | **`DS-R1-1.5B` + `IS 8:2:4 (Cons)`** | **74.40%** | — | **74.40% (+13.00 pp)** | **Beats GRPO RL, ZERO verifier!** |
-| | `DS-R1-1.5B` + `BoN-8 (PRM)` / `IS 8:2:4 (PRM)` | 66.20% / 67.40% | — | **66.20% / 67.40%** | Short-CoT PRM mismatched |
-| | `DeepScaleR-1.5B-Preview` *(GRPO RL)* | 73.40% | — | **73.40%** | Exact RL target checkpoint |
-| **T4: Llama-3.1-8B RLVR** (`GPQA` 198 / `MATH` 500) | `Llama-3.1-Tulu-3-8B-SFT` (`Base`) | 26.77% | 30.20% | **28.48%** | Exact RLVR pre-RL ckpt |
-| | `Tulu-3-8B-SFT` + `IS 4:2:2 (Cons)` | 29.80% | 30.00% | **29.90%** | Verifier-free (`+3.03 pp` GPQA) |
-| | `Tulu-3-8B-SFT` + `BoN-8 (RM)` | **38.89%** | 48.40% | **43.64%** | `Skywork-Reward-V2-8B` |
-| | **`Tulu-3-8B-SFT` + `IS 8:2:4 (RM)`** | 38.38% | **51.60%** | **44.99% (+16.51 pp)** | **`+4.40 pp` MATH & `+11.61 pp` GPQA > RLVR** |
-| | `Llama-3.1-Tulu-3-8B` *(RLVR)* | 26.77% | 47.20% | **36.98%** | Exact RLVR target checkpoint |
-| **T5: General STEM 7B** (`GPQA` 198 / `MATH` 500) | `Qwen2.5-7B-Instruct` (`Base`) | 31.31% | 71.60% | **51.46%** | Instruct backbone |
-| | `Qwen2.5-7B-Instruct` + `IS 4:2:2 (Cons)` | 33.33% | 74.60% | **53.97%** | Verifier-free |
-| | `Qwen2.5-7B-Instruct` + `BoN-8 (RM)` | **38.89%** | **81.20%** | **60.04%** | `Skywork-Reward-V2-8B` |
-| | `Qwen2.5-7B-Instruct` + `IS 8:2:4 (RM)` | 35.35% | 80.20% | **57.78%** | `+13.20 pp` MATH & `+10.10 pp` GPQA > RL |
-| | `General-Reasoner-Qwen2.5-7B` *(RL)* | 25.25% | 67.00% | **46.13%** | RL baseline |
+| **一、编程 7B 对照组**<br>（HumanEval+ 164 题 / LiveCodeBench 100 题） | `Qwen2.5-Coder-7B-Instruct` 单次常规采样 | 79.88% | 14.00% | **46.94%** | 指令微调基座 |
+| | 同基座 + 多阶段重要性采样（4 候选、2 阶段，末段置信增量） | 81.71% | 13.00% | **47.35%** | 无外部验证器 |
+| | 同基座 + 多阶段重要性采样（8 候选、4 阶段，末段置信增量） | 82.93% | 17.00% | **49.96%** | 无外部验证器，已追平 `AceCoder-RM` |
+| | 同基座 + 并行采样择优（8 路，外部代码奖励模型） | 83.54% | **23.00%** | **53.27%** | `AceCodeRM-7B` |
+| | **同基座 + 多阶段重要性采样（8 候选、4 阶段，外部代码奖励模型）** | **85.37%** | 21.00% | **53.18%** | `AceCodeRM-7B`（HumanEval+ 超强化学习 5.49 百分点） |
+| | `AceCoder-7B-RM`（强化学习模型） | 79.88% | 20.00% | **49.94%** | 基于奖励模型强化学习 |
+| | `AceCoder-7B-Rule`（强化学习模型） | 79.27% | **23.00%** | **51.13%** | 基于单元测试规则强化学习 |
+| **二、数学 7B 指令微调对照组**<br>（MATH-500 500 题 / GSM8K 1,319 题） | `Qwen2.5-Math-7B-Instruct` 单次常规采样 | 77.80% | 94.84% | **86.32%** | 指令微调基座 |
+| | 同基座 + 多阶段重要性采样（4 候选、2 阶段，末段置信增量） | 80.40% | 96.36% | **88.38%** | 无外部验证器 |
+| | 同基座 + 多阶段重要性采样（8 候选、4 阶段，末段置信增量） | 82.20% | 96.29% | **89.24%** | 无外部验证器（超出两款强化学习模型 8.68 百分点以上） |
+| | 同基座 + 并行采样择优（8 路，外部数学过程奖励模型） | **84.40%** | **96.74%** | **90.57%** | `Qwen2.5-Math-PRM-7B` |
+| | 同基座 + 多阶段重要性采样（8 候选、4 阶段，外部数学过程奖励模型） | 83.40% | 96.51% | **89.96%** | `Qwen2.5-Math-PRM-7B` |
+| | `SimpleRL-Zero-7B`（强化学习模型） | 73.00% | 85.90% | **79.45%** | 从原始基座直接强化学习 |
+| | `Eurus-2-PRIME-7B`（强化学习模型） | 70.60% | 90.52% | **80.56%** | 经监督微调与隐式奖励强化学习 |
+| **边界对照：数学 7B 原始预训练基座**<br>（MATH-500 500 题 / GSM8K 1,319 题） | `Qwen2.5-Math-7B` 未微调原始基座（单次采样） | 19.00% | 72.63% | **45.82%** | 无指令对齐，缺少规范结束与答案格式 |
+| | 原始基座 + 多阶段重要性采样（4 候选 2 阶段 / 8 候选 4 阶段，末段置信增量） | 13.60% / 11.40% | 77.33% / 76.80% | **45.47% / 44.10%** | 续写偏题导致格式噪声放大 |
+| | 原始基座 + 并行采样择优 8 路 / 多阶段重要性采样（外部数学过程奖励模型） | 39.40% / 33.80% | **87.72%** / 82.64% | **63.56% / 58.22%** | GSM8K 仍反超 `SimpleRL-Zero` |
+| **三、1.5B 长思维链精确同源对照组**<br>（MATH-500 500 题，最大生成 3,072 词元） | `DeepSeek-R1-Distill-Qwen-1.5B` 单次常规采样 | 61.40% | — | **61.40%** | 强化学习前的精确上游起点模型 |
+| | 同基座 + 多阶段重要性采样（4 候选、2 阶段，末段置信增量） | 69.60% | — | **69.60%** | 无外部验证器（+8.20 百分点） |
+| | **同基座 + 多阶段重要性采样（8 候选、4 阶段，末段置信增量）** | **74.40%** | — | **74.40%（+13.00 百分点）** | **完全无外部验证器，直接反超 GRPO 强化学习！** |
+| | 同基座 + 并行采样择优 8 路 / 多阶段重要性采样（外部数学过程奖励模型） | 66.20% / 67.40% | — | **66.20% / 67.40%** | 传统短思维链奖励模型难以适配 3,000 词元长思考 |
+| | `DeepScaleR-1.5B-Preview`（强化学习模型） | 73.40% | — | **73.40%** | 基于上述起点进行大规模 GRPO 训练的成品模型 |
+| **四、Llama-3.1 8B 跨架构精确同源对照组**<br>（GPQA-Diamond 198 题 / MATH-500 500 题） | `Llama-3.1-Tulu-3-8B-SFT` 单次常规采样 | 26.77% | 30.20% | **28.48%** | 强化学习前的精确监督微调起点模型 |
+| | 同基座 + 多阶段重要性采样（4 候选、2 阶段，末段置信增量） | 29.80% | 30.00% | **29.90%** | 无外部验证器（GPQA-Diamond 提升 3.03 百分点） |
+| | 同基座 + 并行采样择优（8 路，外部通用奖励模型） | **38.89%** | 48.40% | **43.64%** | `Skywork-Reward-V2-Qwen3-8B` |
+| | **同基座 + 多阶段重要性采样（8 候选、4 阶段，外部通用奖励模型）** | 38.38% | **51.60%** | **44.99%（+16.51 百分点）** | **MATH-500 超 RLVR 4.40 百分点，GPQA-Diamond 超 11.61 百分点** |
+| | `Llama-3.1-Tulu-3-8B`（强化学习模型） | 26.77% | 47.20% | **36.98%** | 基于上述起点进行 RLVR 训练的成品模型 |
+| **五、通用理工科 7B 对照组**<br>（GPQA-Diamond 198 题 / MATH-500 500 题） | `Qwen2.5-7B-Instruct` 单次常规采样 | 31.31% | 71.60% | **51.46%** | 通用指令微调基座 |
+| | 同基座 + 多阶段重要性采样（4 候选、2 阶段，末段置信增量） | 33.33% | 74.60% | **53.97%** | 无外部验证器 |
+| | 同基座 + 并行采样择优（8 路，外部通用奖励模型） | **38.89%** | **81.20%** | **60.04%** | `Skywork-Reward-V2-Qwen3-8B` |
+| | 同基座 + 多阶段重要性采样（8 候选、4 阶段，外部通用奖励模型） | 35.35% | 80.20% | **57.78%** | 两项基准分别超强化学习 13.20 与 10.10 百分点 |
+| | `General-Reasoner-Qwen2.5-7B`（强化学习模型） | 25.25% | 67.00% | **46.13%** | 通用推理强化学习模型 |
 
-### Scientific Insights from Experiment 2
+### 实验二核心洞察
 
-1. **Exact Pre-RL to RL Parity Proven Across Two Architectures (T3 & T4):** On the two exact ancestor-to-RL pairs where the RL checkpoint was trained directly from the tested base model:
-   - **T3 (`DeepSeek-R1-Distill-Qwen-1.5B → DeepScaleR-1.5B-Preview`):** Zero-verifier `Converged IS (8:2:4, Consilience)` gains **`+13.00 pp`** (`61.40% → 74.40%`), surpassing `DeepScaleR-1.5B` GRPO (`73.40%`). Strikingly, the off-the-shelf `Qwen2.5-Math-PRM-7B` (`66.20% / 67.40%`) severely lags zero-verifier `Consilience` because the PRM was not trained on 3k-token `<think>` reasoning traces, proving that intrinsic verifier-free Block-SMC generalizes to long-CoT reasoning without domain-matched PRM retraining.
-   - **T4 (`Llama-3.1-Tulu-3-8B-SFT → Tulu-3-8B RLVR`):** `Converged IS (8:2:4, Skywork-RM)` lifts `MATH-500` by **`+21.40 pp`** (`30.20% → 51.60%`, beating `Tulu-3-8B` RLVR by `+4.40 pp` and `BoN-8 RM` by `+3.20 pp`) and lifts `GPQA-Diamond` by **`+11.61 pp`** (`26.77% → 38.38%`), proving architecture-agnostic transfer to Llama-3.1.
-2. **Why Raw Pretraining Base Checkpoints Are the Wrong Starting Point (T2 Boundary Ablation):** Unaligned `Qwen2.5-Math-7B` raw base scores only `19.00%` on `MATH-500` because it lacks instruction-following stop conventions and emits rambling continuations rather than `\boxed{}` final answers. Test-time sampling can only amplify latent probability mass that already exists in $p(y|x)$; once standard SFT/Instruct formatting is present (`Qwen2.5-Math-7B-Instruct`, `77.80%`), even verifier-free IS jumps to `82.20%` and PRM-guided search reaches `83.40%–84.40%`, far surpassing `SimpleRL-Zero` (`73.00%`) and `Eurus-2-PRIME` (`70.60%`).
+1. **两组严格同源“强化学习前→强化学习后”对照直接证实等效与反超**：
+   - 在 **1.5B 长思维链组**中，未加任何外部打分模型的多阶段重要性采样将起点模型推升了 **13.00 个百分点**（**61.40% → 74.40%**），一举超过投入大量算力训练得到的 `DeepScaleR-1.5B-Preview`（**73.40%**）。值得注意的是，在此场景下，外挂 7B 专用数学过程奖励模型仅能达到 **66.20%–67.40%**，大幅落后于零外部验证器的末段置信增量——原因在于现有过程奖励模型多基于短步骤数学题训练，面对数千词元的自由长思维链时评分严重失准，而模型内生信号无需重训即可无缝泛化。
+   - 在 **Llama-3.1 8B 跨架构组**中，外挂通用奖励模型的多阶段重要性采样将监督微调模型在 `MATH-500` 上从 **30.20%** 拉升至 **51.60%**（净增 **21.40 个百分点**，既高于最终强化学习成品模型的 **47.20%**，也高于 8 路并行采样择优的 **48.40%**），在 `GPQA-Diamond` 上同步提升 **11.61 个百分点**，证明该算法并不依赖特定模型家族。
+2. **为何不能在未微调的原始预训练基座上直接评价推理扩展的上限**：边界对照清楚地回答了这一问题——未经过指令对齐的原始预训练模型 `Qwen2.5-Math-7B` 在 `MATH-500` 上仅得 **19.00%**，主要因为模型缺乏规范的结束符与最终答案包裹习惯，常常不断续写无关题目。推理期采样本质上是在基础分布中重新分配概率质量，只有在经过标准指令微调或监督微调、具备基本答题格式的前提下（如指令微调版起点的 **77.80%**），推理期搜索才能高效放大模型的潜在推理能力，并轻松超越对应的强化学习检查点。
 
 ---
 
-## 4. Experiment 3: Candidate Width Scaling (`M`)
+## 四、实验三：候选宽度扩展规律实验
 
-Fixing `K=2, S=4` (`Self-Certainty`, `Qwen3-8B`, `max_new_tokens=1024`), we sweep candidate width `M ∈ {2, 4, 8, 12, 16}` on full `MATH-500` (500q) and `LiveCodeBench` (100q). Note that `M=2` runs in `P=1` single-chain mode, whereas `M ≥ 4` automatically activates `P=2` multi-particle Block-SMC.
+本实验在 `Qwen3-8B` 上固定前瞻次数为 2、阶段数为 4、引导信号为自置信度（最大生成长度 1024 词元），在全部 500 道 `MATH-500` 与 100 道 `LiveCodeBench` 上系统扫描每阶段候选数量：**2、4、8、12、16**。其中，候选数为 2 时运行单粒子模式；候选数达到 4 及以上时，算法自动切换为双粒子块级重采样模式。
 
-![Candidate Width Scaling M on MATH-500 and LiveCodeBench](../assets/full_eval/fig2_width_m_scaling.png)
-*Figure 2: Effect of candidate width `M ∈ {2, 4, 8, 12, 16}` at `(K=2, S=4)` (`Self-Certainty`, `Qwen3-8B`) on `MATH-500` (500q) and `LiveCodeBench` (100q).*
+![候选宽度扩展对准确率与计算开销的影响](../assets/full_eval/fig2_width_m_scaling.png)  
+*图 2：在 `Qwen3-8B` 上固定 2 次前瞻与 4 个阶段，改变每阶段候选宽度（2 至 16）对 `MATH-500` 与 `LiveCodeBench` 准确率及前向词元计算量的影响。*
 
-### Table 3: Width `M` Sweep (`Qwen3-8B`, `K=2, S=4`, `Self-Certainty`)
+### 表 3：候选宽度扫描结果（`Qwen3-8B`，固定 2 次前瞻、4 阶段、自置信度）
 
-| Width `M` | Active `P` | MATH-500 Acc | MATH `pwall` (× Base) | MATH Slots/q (× Base) | LCB Acc | LCB `pwall` (× Base) | LCB Slots/q (× Base) |
+| 每阶段候选数 | 实际并行粒子数 | MATH-500 准确率 | MATH-500 平均单题耗时 | MATH-500 单题前向词元量 | LiveCodeBench 准确率 | LiveCodeBench 平均单题耗时 | LiveCodeBench 单题前向词元量 |
 | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Base` | — | 72.40% (`362/500`) | 8.73s (`1.00×`) | 727 (`1.00×`) | 26.00% (`26/100`) | 6.25s (`1.00×`) | 907 (`1.00×`) |
-| `M=2` | `1` | 76.20% (`381/500`) | 30.58s (`3.50×`) | 3,153 (`4.34×`) | **30.00%** (`30/100`) | 17.98s (`2.88×`) | 1,964 (`2.16×`) |
-| **`M=4`** | **`2` (auto)** | **77.60% (`388/500`, #1)** | **39.62s (`4.54×`)** | **5,618 (`7.73×`)** | 27.00% (`27/100`) | 23.43s (`3.75×`) | 1,741 (`1.92×`) |
-| `M=8` | `2` (auto) | 76.60% (`383/500`) | 75.07s (`8.60×`) | 11,390 (`15.67×`) | **30.00%** (`30/100`) | 46.75s (`7.48×`) | 2,694 (`2.97×`) |
-| `M=12` | `2` (auto) | 76.00% (`380/500`) | 119.37s (`13.67×`) | 17,610 (`24.22×`) | **30.00%** (`30/100`) | 70.05s (`11.21×`) | 3,497 (`3.86×`) |
-| `M=16` | `2` (auto) | 76.40% (`382/500`) | 164.52s (`18.84×`) | 23,363 (`32.14×`) | 29.00% (`29/100`) | 96.35s (`15.42×`) | 4,570 (`5.04×`) |
+| 单次常规采样 | — | 72.40%（362/500） | 8.73 秒（1.00 倍） | 727（1.00 倍） | 26.00%（26/100） | 6.25 秒（1.00 倍） | 907（1.00 倍） |
+| 2 候选 | 单粒子 | 76.20%（381/500） | 30.58 秒（3.50 倍） | 3,153（4.34 倍） | **30.00%**（30/100） | 17.98 秒（2.88 倍） | 1,964（2.16 倍） |
+| **4 候选** | **自动双粒子** | **77.60%（388/500，全场最高）** | **39.62 秒（4.54 倍）** | **5,618（7.73 倍）** | 27.00%（27/100） | 23.43 秒（3.75 倍） | 1,741（1.92 倍） |
+| 8 候选 | 自动双粒子 | 76.60%（383/500） | 75.07 秒（8.60 倍） | 11,390（15.67 倍） | **30.00%**（30/100） | 46.75 秒（7.48 倍） | 2,694（2.97 倍） |
+| 12 候选 | 自动双粒子 | 76.00%（380/500） | 119.37 秒（13.67 倍） | 17,610（24.22 倍） | **30.00%**（30/100） | 70.05 秒（11.21 倍） | 3,497（3.86 倍） |
+| 16 候选 | 自动双粒子 | 76.40%（382/500） | 164.52 秒（18.84 倍） | 23,363（32.14 倍） | 29.00%（29/100） | 96.35 秒（15.42 倍） | 4,570（5.04 倍） |
 
-- **Peak Efficiency at `M=4` (Auto `P=2`) & Reward Over-Optimization Ceiling:** On full 500-problem `MATH-500`, accuracy surges from `72.40%` → `76.20%` (`M=2`) → **`77.60%` (`M=4`, `+5.20 pp`)**, then plateaus around `76.0%–76.6%` for `M ∈ {8, 12, 16}` as linear slot growth (`7.73× → 32.14×`) runs into the finite calibration ceiling of a verifier-free proxy reward (Goodhart / winner's curse beyond `M=4–8`). On `LiveCodeBench`, `M ∈ {2, 8, 12}` all achieve `+4.00 pp` (`30.00%`). Thus **`M ∈ [4, 8]`** is the clear compute-optimal width range.
+- **最佳宽度甜蜜点与代理奖励饱和效应**：在 `MATH-500` 上，准确率从单次采样的 **72.40%** 快速攀升至 2 候选的 **76.20%**，并在 **4 候选（自动启用双粒子）** 时达到最高点 **77.60%**（净增 **5.20 个百分点**）；继续盲目拉宽到 8、12、16 候选时，前向词元计算量从 **7.73 倍**线性暴涨至 **32.14 倍**，准确率却平稳在 **76.0%–76.6%** 区间。这一现象符合无验证器代理指标的过优化规律——当候选池大到超过代理指标的校准分辨率时，过度挑极值反而容易选中“高置信但出错”的轨迹。综合两个基准来看，**每阶段 4 至 8 个候选**是算力收益比最高的推荐区间。
 
 ---
 
-## 5. Experiment 4: Stage Depth Scaling (`S`) & Auto-`P=2` Block-SMC Transition
+## 五、实验四：阶段深度扩展与双粒子块级重采样相变实验
 
-Fixing `M=8, K=2` (`Self-Certainty`, `Qwen3-8B`), we sweep stage depth `S ∈ {1, 2, 3, 4, 6}` to isolate the interaction between sequential resampling depth and `main`'s automatic `P=2` Block-SMC transition at `S ≥ 3`.
+本实验在 `Qwen3-8B` 上固定每阶段 8 候选、2 次前瞻与自置信度引导，将阶段数从 **1、2、3、4 逐步增加至 6**，专门检验序贯重采样加深过程中，单粒子演化的局限性与主分支在 3 阶段自动启用双粒子块级重采样所带来的精度拐点。
 
-![Stage Depth Scaling S and Auto P=2 Block-SMC Transition](../assets/full_eval/fig3_stages_s_scaling.png)
-*Figure 3: Accuracy and forward compute across stage depths `S ∈ {1, 2, 3, 4, 6}` at `(M=8, K=2)` (`Self-Certainty`, `Qwen3-8B`), highlighting the single-chain `S=2 (P=1)` lock-in dip and automatic `P=2` Block-SMC recovery at `S ≥ 3`.*
+![阶段深度扩展与双粒子块级重采样相变](../assets/full_eval/fig3_stages_s_scaling.png)  
+*图 3：固定 8 候选、2 次前瞻，在 `MATH-500` 与 `LiveCodeBench` 上扫描重采样阶段数（1 至 6）。左图清晰呈现 2 阶段单粒子下的过早锁死回落，以及 3 阶段自动开启双粒子后的稳定回升。*
 
-### Table 4: Stage Depth `S` Sweep (`Qwen3-8B`, `M=8, K=2`, `Self-Certainty`)
+### 表 4：阶段深度扫描结果（`Qwen3-8B`，固定 8 候选、2 次前瞻、自置信度）
 
-| Stages `S` | Particle Regime | MATH-500 Acc | MATH `pwall` (× Base) | MATH Slots/q (× Base) | LCB Acc | LCB `pwall` (× Base) | LCB Slots/q (× Base) |
+| 重采样阶段数 | 粒子演化模式 | MATH-500 准确率 | MATH-500 平均单题耗时 | MATH-500 单题前向词元量 | LiveCodeBench 准确率 | LiveCodeBench 平均单题耗时 | LiveCodeBench 单题前向词元量 |
 | :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Base` | — | 72.40% (`362/500`) | 8.73s (`1.00×`) | 727 (`1.00×`) | 26.00% (`26/100`) | 6.25s (`1.00×`) | 907 (`1.00×`) |
-| `S=1` | Single-stage (`P=1`) | **76.80%** (`384/500`) | 29.58s (`3.39×`) | 5,353 (`7.36×`) | 29.00% (`29/100`) | 21.40s (`3.42×`) | 3,799 (`4.19×`) |
-| `S=2` | Single-chain (`P=1`) | **75.00%** (`375/500`, **`-1.80 pp`**) | 58.61s (`6.71×`) | 9,888 (`13.60×`) | 29.00% (`29/100`) | 37.36s (`5.98×`) | 3,547 (`3.91×`) |
-| **`S=3`** | **Auto `P=2` Block-SMC** | **76.00%** (`380/500`, **`+1.00 pp`**) | 67.07s (`7.68×`) | 10,298 (`14.17×`) | 27.00% (`27/100`) | 42.48s (`6.80×`) | 3,389 (`3.74×`) |
-| **`S=4`** | **Auto `P=2` Block-SMC** | **76.60%** (`383/500`, **`+1.60 pp`**) | 75.07s (`8.60×`) | 11,390 (`15.67×`) | **30.00%** (`30/100`) | 46.75s (`7.48×`) | 2,694 (`2.97×`) |
-| **`S=6`** | **Auto `P=2` Block-SMC** | **76.60%** (`383/500`, **`+1.60 pp`**) | 90.55s (`10.37×`) | 13,646 (`18.77×`) | 29.00% (`29/100`) | 49.44s (`7.91×`) | 2,977 (`3.28×`) |
+| 单次常规采样 | — | 72.40%（362/500） | 8.73 秒（1.00 倍） | 727（1.00 倍） | 26.00%（26/100） | 6.25 秒（1.00 倍） | 907（1.00 倍） |
+| 1 阶段 | 单阶段（单粒子） | **76.80%**（384/500） | 29.58 秒（3.39 倍） | 5,353（7.36 倍） | 29.00%（29/100） | 21.40 秒（3.42 倍） | 3,799（4.19 倍） |
+| 2 阶段 | 单链两阶段（单粒子） | **75.00%**（375/500，**-1.80 百分点**） | 58.61 秒（6.71 倍） | 9,888（13.60 倍） | 29.00%（29/100） | 37.36 秒（5.98 倍） | 3,547（3.91 倍） |
+| **3 阶段** | **自动切换双粒子块级重采样** | **76.00%**（380/500，**+1.00 百分点**） | 67.07 秒（7.68 倍） | 10,298（14.17 倍） | 27.00%（27/100） | 42.48 秒（6.80 倍） | 3,389（3.74 倍） |
+| **4 阶段** | **自动切换双粒子块级重采样** | **76.60%**（383/500，**+1.60 百分点**） | 75.07 秒（8.60 倍） | 11,390（15.67 倍） | **30.00%**（30/100） | 46.75 秒（7.48 倍） | 2,694（2.97 倍） |
+| **6 阶段** | **自动切换双粒子块级重采样** | **76.60%**（383/500，**+1.60 百分点**） | 90.55 秒（10.37 倍） | 13,646（18.77 倍） | 29.00%（29/100） | 49.44 秒（7.91 倍） | 2,977（3.28 倍） |
 
-- **Empirical Confirmation of Multi-Particle Block-SMC:** On full 500-problem `MATH-500`, adding a second resampling stage while keeping a single particle (`S=1 → S=2, P=1`) increases compute by `+84.7%` (`5,353 → 9,888` slots/q) yet **drops accuracy by `-1.80 pp`** (`76.80% → 75.00%`) because committing all budget to one noisy prefix causes irreversible premature lock-in. The moment `main` automatically activates `P=2` Block-SMC at `S=3`, accuracy rebounds **`+1.00 pp`** (`75.00% → 76.00%`) for only **`+4.1%` additional slots** (`9,888 → 10,298`), climbs further to **`76.60%` at `S=4`**, and holds rock-steady at **`76.60%` through `S=6`** (while also hitting peak `30.00%` on `LiveCodeBench` at `S=4` with **fewer** slots/q than `S=1` due to prefix sharing and straggler pruning).
+- **全量基准证实“单链退化、双粒子修复”的相变机理**：在全部 500 道 `MATH-500` 题目上，若在单粒子模式下简单地从 1 阶段加深至 2 阶段，单题前向词元计算量大幅增加了 **84.7%**（5,353 → 9,888），准确率却逆向下降 **1.80 个百分点**（**76.80% → 75.00%**）——原因在于单粒子一旦在第一阶段被代理噪声误导而押注错误前缀，第二阶段的所有续写算力都会浪费在这条死胡同上。当阶段数增至 3、系统自动开启双粒子并行保留两条差异化前缀后，仅需多付出 **4.1%** 的前向词元计算量（9,888 → 10,298），准确率即刻反弹 **1.00 个百分点**（**76.00%**），并在 4 阶段（**76.60%**）与 6 阶段（**76.60%**）保持高度稳健；同时，在 `LiveCodeBench` 上 4 阶段以更低的前向词元量（2,694，得益于前缀共享与停滞剪枝）达到了最高的 **30.00%**。
 
 ---
 
-## 6. Experiment 5: Cross-Method Test-Time Scaling Pareto Frontier
+## 六、实验五：跨推理扩展方法的精度—开销帕累托前沿对比
 
-Combining all `Qwen3-8B` (`Self-Certainty`) scaling arms (`Base`, `Beam-{2,4,[8]}`, `Power Sampling`, `Best-of-{2,4,8,16}`, and `Converged IS` across `(M, S)` sweeps), Figure 4 plots accuracy against both **Relative Per-Problem Wall-Clock Latency** and **Relative Forward Token Slots**.
+我们将 `Qwen3-8B`（统一使用自置信度）在 `MATH-500`（500 题）与 `LiveCodeBench`（100 题）上的全部推理扩展算法——单次常规采样、束搜索（束宽 2 / 4 / 8）、幂分布采样、并行采样择优（2 / 4 / 8 / 16 路）以及不同配置的多阶段重要性采样——置于同一坐标系下，分别从**相对单题墙钟耗时**与**相对前向词元计算量**两个维度绘制帕累托前沿。
 
-![Cross-TTS Pareto Frontier on MATH-500 and LiveCodeBench](../assets/full_eval/fig4_tts_pareto.png)
-*Figure 4: Cross-TTS Pareto frontier (`Qwen3-8B`, `Self-Certainty`) comparing `Base`, `Beam Search`, `Best-of-N`, `Power Sampling`, and `Converged IS` across latency (left) and forward token slots (right).*
+![跨推理扩展方法的时延与前向计算量帕累托前沿](../assets/full_eval/fig4_tts_pareto.png)  
+*图 4：`Qwen3-8B`（自置信度引导）在 `MATH-500` 与 `LiveCodeBench` 上不同推理扩展方法的准确率—相对耗时（左列）及准确率—相对前向词元计算量（右列）帕累托对比。*
 
-### Table 5: Complete Pareto Comparison on `MATH-500` (500q) & `LiveCodeBench` (100q)
+### 表 5：不同推理扩展家族在 `MATH-500` 与 `LiveCodeBench` 上的帕累托总表
 
-| Family | Configuration | MATH-500 Acc | MATH `pwall` (× Base) | MATH Slots (× Base) | LCB Acc | LCB `pwall` (× Base) | LCB Slots (× Base) |
+| 算法家族 | 具体配置 | MATH-500 准确率 | MATH-500 耗时倍率 | MATH-500 词元倍率 | LiveCodeBench 准确率 | LiveCodeBench 耗时倍率 | LiveCodeBench 词元倍率 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Base` | `1` sample | 72.40% | `1.00×` | `1.00×` | 26.00% | `1.00×` | `1.00×` |
-| `Beam` | `B=2` | 71.80% | `13.65×` | `1.97×` | 27.00% | `16.12×` | `1.91×` |
-| `Beam` | `B=4` | 70.80% | `26.35×` | `3.91×` | 27.00% | `23.84×` | `3.77×` |
-| `Beam` | `B=8` | —\* | —\* | —\* | 29.00% | `43.88×` | `7.56×` |
-| `Power` | `mh_power (α=4, B=256)` | 73.40% | `8.22×` | `10.82×` | 28.00% | `7.77×` | `5.09×` |
-| `Best-of-N` | `N=2` (`SC`) | 75.20% | `1.24×` | `1.90×` | 29.00% | `1.26×` | `1.24×` |
-| `Best-of-N` | `N=4` (`SC`) | 74.80% | `1.70×` | `3.76×` | 29.00% | `1.70×` | `1.85×` |
-| `Best-of-N` | `N=8` (`SC`) | 75.60% | `3.35×` | `7.33×` | 29.00% | `3.31×` | `3.72×` |
-| `Best-of-N` | `N=16` (`SC`) | 75.40% | `6.69×` | `14.63×` | **31.00%** | `6.57×` | `7.66×` |
-| **`Converged IS`** | **`2:2:4` (`SC`)** | **76.20%** | `3.50×` | **`4.34×`** | 30.00% | `2.88×` | **`2.16×`** |
-| **`Converged IS`** | **`8:2:1` (`SC`)** | **76.80%** | **`3.39×`** | `7.36×` | 29.00% | `3.42×` | `4.19×` |
-| **`Converged IS`** | **`4:2:4` (`SC`, Auto `P=2`)** | **77.60% (#1)** | **`4.54×`** | **`7.73×`** | 27.00% | `3.75×` | `1.92×` |
-| **`Converged IS`** | **`8:2:4` (`SC`, Auto `P=2`)** | **76.60%** | `8.60×` | `15.67×` | 30.00% | `7.48×` | `2.97×` |
+| 单次常规采样 | 1 条样本 | 72.40% | 1.00 倍 | 1.00 倍 | 26.00% | 1.00 倍 | 1.00 倍 |
+| 束搜索 | 束宽 2 | 71.80% | 13.65 倍 | 1.97 倍 | 27.00% | 16.12 倍 | 1.91 倍 |
+| 束搜索 | 束宽 4 | 70.80% | 26.35 倍 | 3.91 倍 | 27.00% | 23.84 倍 | 3.77 倍 |
+| 束搜索 | 束宽 8 | 未全量运行\* | — | — | 29.00% | 43.88 倍 | 7.56 倍 |
+| 幂分布采样 | 锐化指数 4.0、块长 256 | 73.40% | 8.22 倍 | 10.82 倍 | 28.00% | 7.77 倍 | 5.09 倍 |
+| 并行采样择优 | 2 路（自置信度） | 75.20% | 1.24 倍 | 1.90 倍 | 29.00% | 1.26 倍 | 1.24 倍 |
+| 并行采样择优 | 4 路（自置信度） | 74.80% | 1.70 倍 | 3.76 倍 | 29.00% | 1.70 倍 | 1.85 倍 |
+| 并行采样择优 | 8 路（自置信度） | 75.60% | 3.35 倍 | 7.33 倍 | 29.00% | 3.31 倍 | 3.72 倍 |
+| 并行采样择优 | 16 路（自置信度） | 75.40% | 6.69 倍 | 14.63 倍 | **31.00%** | 6.57 倍 | 7.66 倍 |
+| **多阶段重要性采样** | **2 候选、2 次前瞻、4 阶段** | **76.20%** | 3.50 倍 | **4.34 倍** | 30.00% | 2.88 倍 | **2.16 倍** |
+| **多阶段重要性采样** | **8 候选、2 次前瞻、1 阶段** | **76.80%** | **3.39 倍** | 7.36 倍 | 29.00% | 3.42 倍 | 4.19 倍 |
+| **多阶段重要性采样** | **4 候选、2 次前瞻、4 阶段（自动双粒子）** | **77.60%（第一）** | **4.54 倍** | **7.73 倍** | 27.00% | 3.75 倍 | 1.92 倍 |
+| **多阶段重要性采样** | **8 候选、2 次前瞻、4 阶段（自动双粒子）** | **76.60%** | 8.60 倍 | 15.67 倍 | 30.00% | 7.48 倍 | 2.97 倍 |
 
-*\*Note: `Beam-8` on `MATH-500` was omitted from full 500q reporting since `Beam-2/4` already degraded monotonically below `Base` (`72.40% → 71.80% → 70.80%`) at `13.65×–26.35×` latency.*
+*\*注：由于束搜索在 `MATH-500` 上从束宽 2 到束宽 4 已单调低于单次常规采样（72.40% → 71.80% → 70.80%）且耗时高达 13.65 至 26.35 倍，未对束宽 8 做 500 题全量评测。*
 
-- **Strict Frontier Dominance on `MATH-500`:** `Best-of-N` saturates at `75.4%–75.6%` (`N=8` and `N=16`), and `Power Sampling` yields only `73.40%` at `10.82×` slots (`8.22×` latency). **Converged IS defines the entire upper frontier above `76%`:**
-  - `IS (2:2:4)` (`76.20%`) beats `Best-of-16` (`75.40%`) at **3.4× fewer forward slots** (`4.34×` vs. `14.63×`) and **1.9× lower latency** (`3.50×` vs. `6.69×`).
-  - `IS (8:2:1)` (`76.80%`) matches `Best-of-8`'s exact latency and slot budget (`3.39× / 7.36×` vs. `3.35× / 7.33×`) while scoring **`+1.20 pp` higher**.
-  - `IS (4:2:4)` (`77.60%`, auto `P=2`) reaches the global peak **`+2.20 pp` above `Best-of-16`** at **half the forward slots** (`7.73×` vs. `14.63×`) and **32% lower latency** (`4.54×` vs. `6.69×`).
-- **Frontier Efficiency on `LiveCodeBench`:** `IS (2:2:4)` reaches `30.00%` at only `2.16×` forward slots (compared to `BoN-8`'s `29.00%` at `3.72×` slots and `Power Sampling`'s `28.00%` at `5.09×` slots), while `BoN-16` reaches `31.00%` (`+1` problem over `IS` on `N=100`) at `7.66×` slots.
+- **在 `MATH-500` 上构成 76% 以上区域的唯一帕累托前沿**：并行采样择优在 8 路（**75.60%**）至 16 路（**75.40%**）即提前见顶饱和，幂分布采样在 **10.82 倍**词元计算量下也仅得 **73.40%**。反观多阶段重要性采样：
+  - **2 候选、4 阶段**即可达到 **76.20%**，精度超过 16 路并行采样择优（**75.40%**），而前向词元计算量仅为其 **1/3.4**（4.34 倍对 14.63 倍）、耗时降低近一半（3.50 倍对 6.69 倍）；
+  - **8 候选、1 阶段**在与 8 路并行采样择优完全相同的耗时与词元开销下（3.39 倍 / 7.36 倍 对 3.35 倍 / 7.33 倍），准确率高出 **1.20 个百分点**（**76.80%** 对 **75.60%**）；
+  - **4 候选、4 阶段（自动双粒子）** 创下全场最高 **77.60%**，高出 16 路并行采样择优 **2.20 个百分点**，而前向词元量减少近一半（7.73 倍对 14.63 倍）、时延降低 **32%**（4.54 倍对 6.69 倍）。
+- **在 `LiveCodeBench` 上同样具备极高词元效率**：多阶段重要性采样（2 候选、4 阶段）仅用 **2.16 倍**词元量即达 **30.00%**，优于 8 路并行采样择优（3.72 倍词元量，**29.00%**）与幂分布采样（5.09 倍词元量，**28.00%**）；16 路并行采样择优在消耗 **7.66 倍**词元量后多解出 1 题（**31.00%**）。
 
 ---
 
-## 7. Experiment 6: Reward Signal Discrimination & Oracle Upper Bound
+## 七、实验六：奖励信号判别力剖析与理论搜索上限
 
-To dissect *why* verifier-free rewards work (and how much headroom remains), we construct **paired 16-sample completion pools** on `Qwen3-8B` across the entirety of `MATH-500` (`500 × 16 = 8,000` completions) and `GSM8K` (`1,319 × 16 = 21,104` completions) — **29,104 completions total** — scoring every completion with all four practical rewards (`Self-Certainty`, `Consilience`, `Self-Consistency Vote`, and `Qwen2.5-Math-PRM-7B`). We then run full `Converged IS (8:2:4)` on `MATH-500` with all five signals, including a **Ground-Truth Oracle**.
+为了从机理上解释无验证器奖励为何有效、不同奖励信号之间差异何在，以及多阶段块级搜索自身还留有多大的精度上限，我们对 `Qwen3-8B` 在全部 `MATH-500`（500 题 × 16 条 = **8,000 条**）与全部 `GSM8K`（1,319 题 × 16 条 = **21,104 条**）上构建了共 **29,104 条完全配对的样本池**，用四种实用奖励信号逐条打分，并计算了两类互补指标：
+- **全局判别度（全局 ROC-AUC）**：将全部样本混合排序，衡量奖励分值跨题目是否具备一致的绝对校准度；
+- **题内排序判别度（题内 ROC-AUC）**：仅在同时包含正确样本与错误样本的“非平凡题目”内部计算排序判别度再取均值，直接反映单道题内择优的真实排序能力。
 
-![Reward Score Distributions and AUROC on MATH-500 and GSM8K](../assets/full_eval/fig5_reward_distributions.png)
-*Figure 5: Stratified Correct vs. Incorrect score density histograms across 8,000 `MATH-500` completions (top) and 21,104 `GSM8K` completions (bottom), reporting both **Global ROC-AUC** (cross-question calibration) and **Within-Question ROC-AUC** (mean AUC over non-trivial questions containing both correct and incorrect samples).*
+随后，我们在全部 500 道 `MATH-500` 题目上，使用全部五种信号（含理想真值裁判）运行了相同规模的多阶段重要性采样（8 候选、2 次前瞻、4 阶段）。
 
-### Table 6A: Paired 16-Sample Pool Discrimination & Best-of-16 Selection (29,104 Completions)
+![MATH-500 与 GSM8K 上四种奖励信号的正确与错误样本分数分布](../assets/full_eval/fig5_reward_distributions.png)  
+*图 5：在 `MATH-500`（上排，8,000 条样本）与 `GSM8K`（下排，21,104 条样本）上，正确回答（绿色）与错误回答（红色）在四种奖励信号下的得分密度分布，上方标注全局判别度（`Global AUC`）与题内平均排序判别度（`Within-Q`）。*
 
-| Dataset (Pool Size / Non-Trivial Q) | Reward Signal | Global ROC-AUC | Within-Q ROC-AUC | `BoN-16` Accuracy | vs. `Pass@1` |
+### 表 6A：29,104 条配对样本池的判别度与 16 路采样择优表现
+
+| 基准测试集（样本总量 / 非平凡题数） | 奖励信号 | 全局判别度 | 题内排序判别度 | 16 路采样择优准确率 | 较单次采样提升 |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| **MATH-500** (`500 × 16 = 8,000`, `155` non-trivial q) | *Reference: Mean Sample / `Pass@1` / `Oracle Pass@16`* | — | — | `72.80% / 73.80% / 85.20%` | — |
-| | `Consilience` (top-5, prefix-cancelled) | 0.5245 | 0.5719 | 73.40% (`367/500`) | `-0.40 pp` |
-| | **`Self-Certainty`** *(zero-verifier)* | **0.8754** | **0.6944** | **77.00% (`385/500`)** | **`+3.20 pp`** |
-| | `Qwen2.5-Math-PRM-7B` *(7B neural verifier)* | **0.8773** | **0.7295** | **77.00% (`385/500`)** | **`+3.20 pp`** |
-| | **`Self-Consistency Vote`** *(zero-verifier)* | **0.9916** | **0.8820** | **79.20% (`396/500`)** | **`+5.40 pp`** |
-| **GSM8K** (`1,319 × 16 = 21,104`, `201` non-trivial q) | *Reference: Mean Sample / `Pass@1` / `Oracle Pass@16`* | — | — | `93.41% / 93.25% / 97.95%` | — |
-| | `Consilience` (top-5, prefix-cancelled) | 0.4824 | 0.5982 | 93.78% (`1,237/1,319`) | `+0.53 pp` |
-| | **`Self-Certainty`** *(zero-verifier)* | **0.8202** | 0.6372 | **94.84% (`1,251/1,319`)** | **`+1.59 pp`** |
-| | `Self-Consistency Vote` *(zero-verifier)* | 0.8841 | 0.8170 | 94.77% (`1,250/1,319`) | `+1.52 pp` |
-| | **`Qwen2.5-Math-PRM-7B`** *(7B neural verifier)* | **0.9146** | **0.8656** | **96.51% (`1,273/1,319`)** | **`+3.26 pp`** |
+| **MATH-500**<br>（8,000 条样本，155 道非平凡题） | *对照参考：单条均分 / 首条准确率 / 16 路理论覆盖率* | — | — | 72.80% / 73.80% / 85.20% | — |
+| | 末段置信增量（无需外部模型） | 0.5245 | 0.5719 | 73.40%（367/500） | -0.40 百分点 |
+| | **自置信度（无需外部模型）** | **0.8754** | **0.6944** | **77.00%（385/500）** | **+3.20 百分点** |
+| | 外部数学过程奖励模型 `Qwen2.5-Math-PRM-7B` | **0.8773** | **0.7295** | **77.00%（385/500）** | **+3.20 百分点** |
+| | **多数投票一致性（无需外部模型）** | **0.9916** | **0.8820** | **79.20%（396/500）** | **+5.40 百分点** |
+| **GSM8K**<br>（21,104 条样本，201 道非平凡题） | *对照参考：单条均分 / 首条准确率 / 16 路理论覆盖率* | — | — | 93.41% / 93.25% / 97.95% | — |
+| | 末段置信增量（无需外部模型） | 0.4824 | 0.5982 | 93.78%（1,237/1,319） | +0.53 百分点 |
+| | **自置信度（无需外部模型）** | **0.8202** | 0.6372 | **94.84%（1,251/1,319）** | **+1.59 百分点** |
+| | 多数投票一致性（无需外部模型） | 0.8841 | 0.8170 | 94.77%（1,250/1,319） | +1.52 百分点 |
+| | **外部数学过程奖励模型 `Qwen2.5-Math-PRM-7B`** | **0.9146** | **0.8656** | **96.51%（1,273/1,319）** | **+3.26 百分点** |
 
-### Table 6B: Converged IS (`8:2:4`) Across All 5 Reward Signals on Full `MATH-500` (500q, `Qwen3-8B`)
+### 表 6B：五种奖励信号驱动多阶段重要性采样（8 候选、2 次前瞻、4 阶段）在全量 `MATH-500` 上的实测对比
 
-| Arm (`Qwen3-8B`, `MATH-500`, 500q) | External Model? | Accuracy | `Δ` vs. Base | % of Oracle Headroom | Wall-Clock (`pwall`) | Forward Slots/q |
+| 方法配置（`Qwen3-8B`，MATH-500 全部 500 题） | 是否需外部模型 | 准确率 | 较单次采样提升 | 占理论上限空间比例 | 总耗时（平均单题） | 单题前向词元量 |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: |
-| `Base` | No | 72.40% (`362/500`) | — | 0.0% | 144.0s (`8.73s`) | 727 |
-| `Converged IS 8:2:4 (Consilience)` | No | 73.20% (`366/500`) | `+0.80 pp` | 5.6% | 984.0s (`66.11s`) | 10,156 |
-| `Converged IS 8:2:4 (Neural PRM-7B)` | Yes (7B) | 76.00% (`380/500`) | `+3.60 pp` | 25.0% | 2,235.6s (`105.22s`) | 13,274 |
-| **`Converged IS 8:2:4 (Self-Certainty)`** | **No** | **76.60% (`383/500`)** | **`+4.20 pp`** | **29.2%** | **1,204.5s (`75.07s`)** | **11,390** |
-| **`Converged IS 8:2:4 (Vote)`** | **No** | **79.60% (`398/500`)** | **`+7.20 pp`** | **50.0%** | 3,272.3s (`140.21s`) | 17,982 |
-| *Upper Bound: `Independent Pass@16`* | *Oracle* | *85.20% (`426/500`)* | *`+12.80 pp`* | *88.9%* | — | *~11,632* |
-| **`Converged IS 8:2:4 (Ground-Truth Oracle)`** | **Oracle** | **86.80% (`434/500`)** | **`+14.40 pp`** | **100.0%** | 1,296.7s (`60.38s`) | 12,340 |
+| 单次常规采样（基线） | 否 | 72.40%（362/500） | — | 0.0% | 144.0 秒（8.73 秒） | 727 |
+| 多阶段重要性采样（末段置信增量） | 否 | 73.20%（366/500） | +0.80 百分点 | 5.6% | 984.0 秒（66.11 秒） | 10,156 |
+| 多阶段重要性采样（7B 外部数学过程奖励模型） | 是（7B） | 76.00%（380/500） | +3.60 百分点 | 25.0% | 2,235.6 秒（105.22 秒） | 13,274 |
+| **多阶段重要性采样（自置信度）** | **否** | **76.60%（383/500）** | **+4.20 百分点** | **29.2%** | **1,204.5 秒（75.07 秒）** | **11,390** |
+| **多阶段重要性采样（多数投票一致性）** | **否** | **79.60%（398/500）** | **+7.20 百分点** | **50.0%** | 3,272.3 秒（140.21 秒） | 17,982 |
+| *参照：独立 16 次采样的理论覆盖率* | *理想裁判* | *85.20%（426/500）* | *+12.80 百分点* | *88.9%* | — | *约 11,632* |
+| **多阶段重要性采样（理想真值裁判上限）** | **理想裁判** | **86.80%（434/500）** | **+14.40 百分点** | **100.0%** | 1,296.7 秒（60.38 秒） | 12,340 |
 
-### Deep Analysis of Experiment 6
+### 实验六深度分析
 
-1. **Why `Self-Certainty` Matches a 7B Neural PRM on `MATH-500`:** Across 8,000 completions, `Self-Certainty` attains nearly identical Global AUROC (`0.8754` vs. `0.8773`), identical `BoN-16` accuracy (`77.00%` vs. `77.00%`), and **higher** Converged IS accuracy (`76.60%` vs. `76.00%`) at **46% lower wall-clock** (`1,204.5s` vs. `2,235.6s`) and zero extra VRAM. On `GSM8K`, `Self-Certainty` even edges out `Self-Consistency Vote` in `BoN-16` (`94.84%` vs. `94.77%`), while the math-specialized PRM pulls ahead on elementary arithmetic verification (`96.51%`).
-2. **Global vs. Within-Question AUROC Explains `Consilience`:** `Consilience` has near-chance Global AUROC (`0.525` / `0.482`) because subtracting `-1.5×` the initial window removes baseline question difficulty, yet it retains positive **Within-Question AUROC** (`0.572` / `0.598`). On short `1024`-token answers, this subtraction discards valuable confidence information; on long `3k–16k` CoT traces where shared prefixes dominate (`Exp 2 T3` and `Table 1C`), cancelling the shared-prefix constant turns into a decisive advantage.
-3. **Block-SMC Search Efficiency Exceeds Independent Sampling:** With a ground-truth oracle, `Converged IS (8:2:4)` reaches **`86.80%` (`434/500`)** — **`+1.60 pp` above independent `Pass@16` (`85.20%`, `426/500`)** at comparable forward slots (`12,340` vs. `~11,632`), proving that multi-stage prefix branching discovers correct trajectories that flat independent sampling misses. With zero-verifier `Self-Consistency Vote`, Converged IS already achieves **`79.60%` (`+7.20 pp`)**, capturing **half of the entire oracle search ceiling**.
+1. **零外部模型的自置信度追平 7B 专用数学过程奖励模型**：在 `MATH-500` 全部 8,000 条样本上，自置信度的全局判别度（**0.8754**）几乎等同于 7B 专用过程奖励模型（**0.8773**），16 路采样择优打成平手（均为 **77.00%**），嵌入多阶段重要性采样后更是以**省去 46% 耗时**且**零额外显存**的优势反超 7B 过程奖励模型（**76.60%** 对 **76.00%**）。在 `GSM8K` 上，自置信度在 16 路择优中也小幅领先多数投票（**94.84%** 对 **94.77%**），而专精数学的 7B 过程奖励模型则在小学算术校验上保持优势（**96.51%**）。
+2. **两类判别度揭示了“末段置信增量”的行为机理**：末段置信增量的全局判别度接近 0.5（**0.5245** / **0.4824**），因为它刻意减去了起始窗口置信度从而消除了不同题目的基准难度差异；但它依然保持大于 0.5 的**题内排序判别度**（**0.5719** / **0.5982**）。在 1024 词元短答中，扣除起始置信度会损失有效信息；而在 3,000 至 16,384 词元的长思维链中，消除冗长共享前缀的常数漂移恰恰成为反超的关键。
+3. **多阶段块级搜索本身的探索能力强于扁平独立采样**：引入理想真值裁判时，多阶段重要性采样达到 **86.80%**（434/500），在相近词元预算下（12,340 对约 11,632）超出独立 16 次采样覆盖率 **1.60 个百分点**（**85.20%**，426/500），说明分阶段在高质量中间步骤继续分支探索，能够触达扁平并行采样无法生成的正确答案。而使用零外部模型的多数投票一致性引导时，算法即可达到 **79.60%**，兑现了理论上限中整整 **50%** 的增益空间。
 
 ---
 
-## 8. Experiment 7: Sampling Temperature Sensitivity (`T`)
+## 八、实验七：采样温度敏感性实验
 
-We evaluate `Base` vs. `Converged IS (8:2:4, Self-Certainty)` across five temperatures `T ∈ {0.25, 0.50, 0.70, 0.90, 1.20}` on the full **198-question `GPQA-Diamond`** benchmark (`Qwen3-8B`, `max_new_tokens=1024`).
+本实验在全部 198 道博士级科学问答 `GPQA-Diamond` 题目上，使用 `Qwen3-8B`（最大生成长度 1024 词元）对比单次常规采样与多阶段重要性采样（8 候选、2 次前瞻、4 阶段，自置信度）在五个采样温度点（**0.25、0.50、0.70、0.90、1.20**）下的准确率与开销变化。
 
-![Sampling Temperature Sensitivity on GPQA-Diamond](../assets/full_eval/fig6_temp_sensitivity.png)
-*Figure 6: `Base` vs. `Converged IS (8:2:4, Self-Certainty)` accuracy (left) and relative wall-clock latency overhead (right) across sampling temperatures `T ∈ {0.25, 0.50, 0.70, 0.90, 1.20}` on full `GPQA-Diamond` (198q, `Qwen3-8B`).*
+![不同采样温度下准确率与相对耗时的变化趋势](../assets/full_eval/fig6_temp_sensitivity.png)  
+*图 6：在 `GPQA-Diamond` 全部 198 题上，采样温度从 0.25 增至 1.20 时，单次常规采样（灰线）与多阶段重要性采样（绿线）的准确率对比（左）以及相对单题耗时倍率变化（右）。*
 
-### Table 7: Temperature Sensitivity on `GPQA-Diamond` (198 Questions, `Qwen3-8B`)
+### 表 7：采样温度扫描结果（`Qwen3-8B`，`GPQA-Diamond` 全部 198 题）
 
-| Temperature `T` | `Base` Acc | `Converged IS (8:2:4 SC)` Acc | **`Δ` (IS − Base)** | Rel. `pwall` (× Base) | Rel. Arm Wall (× Base) | Rel. Slots (× Base) |
+| 采样温度 | 单次常规采样准确率 | 多阶段重要性采样准确率 | **相对提升幅度** | 平均单题耗时倍率 | 整组总耗时倍率 | 单题前向词元倍率 |
 | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `0.25` | 25.25% (`50/198`) | 30.30% (`60/198`) | **`+5.05 pp`** | `9.27×` (`134.6s / 14.5s`) | `8.84×` | `16.53×` |
-| `0.50` | **28.79%** (`57/198`) | 31.31% (`62/198`) | **`+2.53 pp`** | `9.51×` (`136.0s / 14.3s`) | `9.04×` | `16.39×` |
-| `0.70` *(default)* | 26.77% (`53/198`) | 31.82% (`63/198`) | **`+5.05 pp`** | `9.42×` (`134.9s / 14.3s`) | `9.15×` | `15.84×` |
-| `0.90` | 23.23% (`46/198`) | 31.31% (`62/198`) | **`+8.08 pp`** | `9.68×` (`138.8s / 14.4s`) | `9.34×` | `16.77×` |
-| **`1.20`** | 24.24% (`48/198`) | **33.33% (`66/198`, #1)** | **`+9.09 pp`** | **`9.50×`** (`141.0s / 14.8s`) | `9.23×` | **`15.57×`** |
+| `0.25` | 25.25%（50/198） | 30.30%（60/198） | **+5.05 百分点** | 9.27 倍（134.6 秒 / 14.5 秒） | 8.84 倍 | 16.53 倍 |
+| `0.50` | **28.79%**（57/198） | 31.31%（62/198） | **+2.53 百分点** | 9.51 倍（136.0 秒 / 14.3 秒） | 9.04 倍 | 16.39 倍 |
+| `0.70`（默认） | 26.77%（53/198） | 31.82%（63/198） | **+5.05 百分点** | 9.42 倍（134.9 秒 / 14.3 秒） | 9.15 倍 | 15.84 倍 |
+| `0.90` | 23.23%（46/198） | 31.31%（62/198） | **+8.08 百分点** | 9.68 倍（138.8 秒 / 14.4 秒） | 9.34 倍 | 16.77 倍 |
+| **`1.20`** | 24.24%（48/198） | **33.33%（66/198，全场最高）** | **+9.09 百分点** | **9.50 倍**（141.0 秒 / 14.8 秒） | 9.23 倍 | **15.57 倍** |
 
-- **Importance Sampling Turns Proposal Entropy Into Accuracy:** Single-sample `Base` peaks at cool `T=0.50` (`28.79%`) and collapses by `-4.55 pp` to `24.24%` at `T=1.20` as high-entropy tokens introduce reasoning errors. In stark contrast, `Converged IS (8:2:4 SC)` improves across higher temperatures and reaches its **overall peak (`33.33%`, `+9.09 pp` over Base)** at `T=1.20` — while actually using the **lowest** relative forward slots (`15.57×`) and virtually identical relative wall-clock overhead (`9.50×`, within `±2.2%` of the `9.48×` mean across all five temperatures). Because importance reweighting only requires the proposal $q(y|x; T)$ to *cover* high-reward modes while temperature-normalized `Self-Certainty` filters low-confidence errors, hotter proposals (`T=0.7–1.2`) directly strengthen Block-SMC on hard multi-modal graduate reasoning.
+- **重要性采样将“高温度噪声”转化为“高多样性收益”**：单次常规采样在较低温度 `0.50` 处见顶（**28.79%**），升高温度至 `0.90–1.20` 后因随机采样误差而显著滑落至 **23.23%–24.24%**。相反，多阶段重要性采样在更高温度下获得了更宽广的候选思路覆盖，同时借助温度归一化的自置信度剔除低质量噪声，因此在最高温度 `1.20` 时反而冲至全场最高 **33.33%**（超出基线 **9.09 个百分点**），而其单题耗时倍率全区间稳定在均值 **9.48 倍的 ±2.2% 以内**，相对前向词元倍率在 `1.20` 时反而是五个温度点中最低的（**15.57 倍**）。
 
 ---
 
-## 9. Experiment 8: Generation Length Sensitivity (`max_new_tokens`)
+## 九、实验八：最大生成长度敏感性实验
 
-To test robustness across tight, standard, and generous response budgets, we evaluate `Base`, `Beam-4`, `Best-of-8 (SC)`, and `Converged IS (8:2:4, SC)` on `Qwen3-8B` at `max_new_tokens ∈ {512, 1024, 2048}` across three full benchmarks (`HumanEval+` 164q, `LiveCodeBench` 100q, `MATH-500` 500q).
+本实验在 `Qwen3-8B` 上，覆盖 `HumanEval+`（164 题）、`LiveCodeBench`（100 题）与 `MATH-500`（500 题）三个完整基准，分别在**紧缩预算（512 词元）**、**标准预算（1024 词元）**和**宽松预算（2048 词元）**三档最大生成长度下，系统对比单次常规采样、束搜索（束宽 4）、8 路并行采样择优（自置信度）与多阶段重要性采样（8 候选、2 次前瞻、4 阶段，自置信度）。
 
-### Table 8: Generation Length Sensitivity (`Qwen3-8B`, `L ∈ {512, 1024, 2048}`)
+### 表 8：三档最大生成长度下的跨基准对比结果（`Qwen3-8B`）
 
-| Budget `L` | Method | HumanEval+ (164) | LiveCodeBench (100) | MATH-500 (500) | **3-Bench Macro** | Mean Tok/q (`HE+ / LCB / MATH`) | Total Wall (× Base) | Total Slots (× Base) |
+| 最大生成长度 | 推理方法 | HumanEval+ (164 题) | LiveCodeBench (100 题) | MATH-500 (500 题) | **三基准宏平均** | 平均生成长度（词元）<br>HumanEval+ / LiveCodeBench / MATH-500 | 三库总耗时（相对基线） | 三库总前向词元量（相对基线） |
 | :---: | :--- | ---: | ---: | ---: | ---: | :---: | ---: | ---: |
-| **`512`** | `Base` | **79.27%** (`130`) | 26.00% (`26`) | 47.00% (`235`) | **50.76%** | `202 / 315 / 436` | 168.6s (`1.00×`) | 0.41M (`1.00×`) |
-| | `Beam-4` | 67.68% (`111`) | 27.00% (`27`) | 48.20% (`241`) | **47.63%** | `198 / 282 / 431` | 3,212.9s (`19.05×`) | 1.62M (`3.94×`) |
-| | `Best-of-8 (SC)` | **79.27%** (`130`) | **28.00%** (`28`) | 50.20% (`251`) | **52.49%** | `203 / 272 / 425` | 436.4s (`2.59×`) | 2.49M (`6.03×`) |
-| | **`Converged IS 8:2:4 (SC)`** | 76.83% (`126`) | **28.00%** (`28`) | **53.60% (`268`)** | **52.81% (#1)** | `201 / 259 / 423` | 965.8s (`5.73×`) | 5.24M (`12.70×`) |
-| **`1024`** | `Base` | **79.88%** (`131`) | 26.00% (`26`) | 72.40% (`362`) | **59.43%** | `204 / 373 / 630` | 209.7s (`1.00×`) | 0.52M (`1.00×`) |
-| | `Beam-4` | 68.29% (`112`) | 27.00% (`27`) | 70.80% (`354`) | **55.36%** | `199 / 321 / 613` | 4,516.2s (`21.54×`) | 2.01M (`3.89×`) |
-| | `Best-of-8 (SC)` | 78.05% (`128`) | 29.00% (`29`) | 75.60% (`378`) | **60.88%** | `204 / 296 / 593` | 620.8s (`2.96×`) | 3.32M (`6.43×`) |
-| | **`Converged IS 8:2:4 (SC)`** | 79.27% (`130`) | **30.00%** (`30`) | **76.60% (`383`)** | **61.96% (#1)** | `203 / 271 / 583` | 1,493.4s (`7.12×`) | 6.41M (`12.42×`) |
-| **`2048`** | `Base` | **79.88%** (`131`) | 28.00% (`28`) | 82.40% (`412`) | **63.43%** | `204 / 465 / 776` | 261.9s (`1.00×`) | 0.60M (`1.00×`) |
-| | `Beam-4` | 68.29% (`112`) | 27.00% (`27`) | 79.60% (`398`) | **58.30%** | `198 / 330 / 768` | 5,483.7s (`20.93×`) | 2.32M (`3.88×`) |
-| | **`Best-of-8 (SC)`** | 78.66% (`129`) | **30.00%** (`30`) | **85.20% (`426`)** | **64.62% (#1)** | `203 / 297 / 708` | 846.5s (`3.23×`) | 3.97M (`6.64×`) |
-| | `Converged IS 8:2:4 (SC)` | 78.66% (`129`) | 28.00% (`28`) | 84.80% (`424`) | **63.82%** | `201 / 303 / 698` | 1,804.6s (`6.89×`) | **5.99M (`10.02×`)** |
+| **512 词元** | 单次常规采样 | **79.27%**（130） | 26.00%（26） | 47.00%（235） | **50.76%** | 202 / 315 / 436 | 168.6 秒（1.00 倍） | 41 万（1.00 倍） |
+| | 束搜索（束宽 4） | 67.68%（111） | 27.00%（27） | 48.20%（241） | **47.63%** | 198 / 282 / 431 | 3,212.9 秒（19.05 倍） | 162 万（3.94 倍） |
+| | 并行采样择优（8 路，自置信度） | **79.27%**（130） | **28.00%**（28） | 50.20%（251） | **52.49%** | 203 / 272 / 425 | 436.4 秒（2.59 倍） | 249 万（6.03 倍） |
+| | **多阶段重要性采样（8 候选、4 阶段，自置信度）** | 76.83%（126） | **28.00%**（28） | **53.60%（268）** | **52.81%（第一）** | 201 / 259 / 423 | 965.8 秒（5.73 倍） | 524 万（12.70 倍） |
+| **1024 词元** | 单次常规采样 | **79.88%**（131） | 26.00%（26） | 72.40%（362） | **59.43%** | 204 / 373 / 630 | 209.7 秒（1.00 倍） | 52 万（1.00 倍） |
+| | 束搜索（束宽 4） | 68.29%（112） | 27.00%（27） | 70.80%（354） | **55.36%** | 199 / 321 / 613 | 4,516.2 秒（21.54 倍） | 201 万（3.89 倍） |
+| | 并行采样择优（8 路，自置信度） | 78.05%（128） | 29.00%（29） | 75.60%（378） | **60.88%** | 204 / 296 / 593 | 620.8 秒（2.96 倍） | 332 万（6.43 倍） |
+| | **多阶段重要性采样（8 候选、4 阶段，自置信度）** | 79.27%（130） | **30.00%**（30） | **76.60%（383）** | **61.96%（第一）** | 203 / 271 / 583 | 1,493.4 秒（7.12 倍） | 641 万（12.42 倍） |
+| **2048 词元** | 单次常规采样 | **79.88%**（131） | 28.00%（28） | 82.40%（412） | **63.43%** | 204 / 465 / 776 | 261.9 秒（1.00 倍） | 60 万（1.00 倍） |
+| | 束搜索（束宽 4） | 68.29%（112） | 27.00%（27） | 79.60%（398） | **58.30%** | 198 / 330 / 768 | 5,483.7 秒（20.93 倍） | 232 万（3.88 倍） |
+| | **并行采样择优（8 路，自置信度）** | 78.66%（129） | **30.00%**（30） | **85.20%（426）** | **64.62%（第一）** | 203 / 297 / 708 | 846.5 秒（3.23 倍） | 397 万（6.64 倍） |
+| | 多阶段重要性采样（8 候选、4 阶段，自置信度） | 78.66%（129） | 28.00%（28） | 84.80%（424） | **63.82%** | 201 / 303 / 698 | 1,804.6 秒（6.89 倍） | **599 万（10.02 倍）** |
 
-### Key Takeaways from Experiment 8
+### 实验八核心发现
 
-1. **Dominant Advantage Under Tight Generation Budgets (`L=512` & `L=1024`):** When `max_new_tokens=512` forces concise mathematical reasoning (`mean_tok ≈ 423–436`), `Converged IS (8:2:4 SC)` wins by its widest margin of the entire study on `MATH-500`: **`53.60%`** — **`+6.60 pp` over `Base` (`47.00%`)**, **`+3.40 pp` over `Best-of-8` (`50.20%`)**, and **`+5.40 pp` over `Beam-4` (`48.20%`)**. Early-stage pruning eliminates verbose rambling prefixes before they hit the `512`-token truncation wall, also winning the 3-benchmark macro at both `L=512` (`52.81%`) and `L=1024` (`61.96%`).
-2. **Self-Modulating Compute via `pilot_gate` + $B_0$ Scaling at `L=2048`:** Remarkably, doubling `max_new_tokens` from `1024` to `2048` **reduces** Converged IS's absolute forward token slots across every single benchmark (`HumanEval+`: `2,689 → 1,882` slots/q, `-30.0%`; `LiveCodeBench`: `2,694 → 2,180`, `-19.1%`; `MATH-500`: `11,390 → 10,927`, `-4.1%`; 3-bench total: `6.41M → 5.99M`, relative overhead drops `12.42× → 10.02×`). Because `main` scales the base block $B_0$ proportionally to the generation horizon, medium-length answers (`~200–700` tokens) finish cleanly inside the pilot/Stage-1 window and exit early, reserving deep Block-SMC branching strictly for genuinely long problems. When most non-thinking outputs finish well below `2048` tokens (and `pilot_gate` triggers frequently), `Best-of-8 (SC)` slightly edges out IS (`64.62%` vs. `63.82%`), whereas whenever the budget constrains reasoning (`L=512, 1024`, or long-CoT `3k–16k`), multi-stage Block-SMC shines.
-3. **Beam Search Fails Across All Lengths:** `Beam-4` trails `Base` on 3-benchmark macro accuracy at every single budget (`-3.13 pp` at `L=512`, `-4.07 pp` at `L=1024`, `-5.13 pp` at `L=2048`) while costing `19×–21.5×` Base wall-clock.
+1. **紧缩输出长度（512 与 1024 词元）下多阶段重要性采样优势最大**：在仅允许生成 512 词元的紧约束下，许多复杂数学题面临截断风险；多阶段重要性采样通过在早期阶段果断淘汰冗长低效的推理前缀，引导模型沿简洁高置信路径在限额内完成作答，在 `MATH-500` 上取得 **53.60%**，一举领先单次采样 **6.60 个百分点**、领先 8 路并行采样择优 **3.40 个百分点**、领先束搜索 **5.40 个百分点**，并在 512 与 1024 两档长度下双双拿下三基准宏平均第一。
+2. **宽松长度（2048 词元）下呈现显著的算力自适应收敛现象**：将最大输出长度从 1024 翻倍至 2048 后，多阶段重要性采样在全部三个基准上的**绝对前向词元计算量不升反降**——`HumanEval+` 单题下降 **30.0%**（2,689 → 1,882）、`LiveCodeBench` 下降 **19.1%**（2,694 → 2,180）、`MATH-500` 下降 **4.1%**（11,390 → 10,927），三库总前向词元量从 **641 万**降至 **599 万**（相对倍率从 12.42 倍收窄至 **10.02 倍**）。这是因为引擎的基础分块长度随最大输出长度同步增大，在非思考模式下绝大多数 200 至 700 词元即可答完的中短题在试探阶段即触发早退，将深度多阶段分支算力集中保留给真正需要长篇推导的难题。也正因中短题大量早退，2048 词元非思考模式下 8 路并行采样择优以微弱优势领先（64.62% 对 63.82%）；而在存在长度压力或真正需要数千词元长思维链的场景下，多阶段块级搜索的优势则充分显现。
+3. **束搜索在全部三档长度下持续低于基线**：无论输出长度是 512、1024 还是 2048 词元，4 路束搜索的三基准宏平均均明显低于单次常规采样（分别低 **3.13**、**4.07** 与 **5.13 个百分点**），同时消耗 **19 至 21.5 倍**的墙钟时间。
 
 ---
 
-## 10. Practical Deployment Playbook & Reproducibility
+## 十、工程部署建议汇总
 
-### Recommended Configurations by Operating Regime
+综合全部八项全量 GPU 实验与前期多硬件长思维链验证，不同业务场景的推荐配置如下：
 
-| Operating Regime | Recommended `(M, K, S)` | Reward Signal | Sampling `T` | Expected Behavior |
+| 业务与推理场景 | 推荐规模配置（候选 / 前瞻 / 阶段） | 推荐引导信号 | 推荐采样温度 | 预期收益与开销特征 |
 | :--- | :---: | :--- | :---: | :--- |
-| **Short/Standard Non-Thinking (`≤ 1024` tok), Zero Verifier** | `(4, 2, 4)` or `(8, 2, 4)` (auto `P=2`) | `self_certainty` | `0.7` (up to `1.2` on hard STEM MCQ) | `#1` 5-bench macro (`+2.7` to `+3.3 pp`); `4:2:4` peaks at `+5.20 pp` on `MATH-500` at `4.54×` wall-clock |
-| **Low-Latency Production Budget (`< 3×` Base Wall)** | `(4, 2, 2)` or `(8, 2, 1)` | `self_certainty` | `0.7` | Beats `Power Sampling` at `2.6×` lower latency; `8:2:1` beats `Best-of-8` by `+1.20 pp` at equal cost |
-| **Long-Horizon Reasoning (`3k–16k` CoT, `<think>`)** | `(8, 2, 4)` (auto `P=2`) | `consilience` | `0.7` | Cancels shared-prefix dilution; `+13.0 pp` on 1.5B (beats GRPO), `+4.17 pp` zero-regression on 27B |
-| **High-Accuracy Verifier-Free Math** | `(8, 2, 4)` (auto `P=2`) | `vote` | `0.7` | `+7.20 pp` on `MATH-500` (`79.60%`, 50% of oracle search ceiling) with no external model |
-| **SFT / Instruct + Domain Neural RM / PRM** | `(8, 2, 4)` (auto `P=2`) | `neural` | `0.7` | Matches/exceeds RLVR & domain RL across coding (`+5.5 pp` HE+) and Llama-3.1 math (`+21.4 pp` over SFT) |
+| **常规短中程非思考对话（≤ 1024 词元，无外部模型）** | 4 候选、2 次前瞻、4 阶段（或 8 候选、2 次前瞻、4 阶段，均自动启用双粒子） | 自置信度 | `0.7`（高难科学多选可提至 `1.2`） | 五基准综合第一（提升 2.7 至 3.3 百分点）；4 候选档在 `MATH-500` 上以 4.54 倍耗时实现 +5.20 百分点峰值增益 |
+| **严格低时延线上服务（< 3 倍单次耗时）** | 4 候选、2 次前瞻、2 阶段，或 8 候选、2 次前瞻、1 阶段 | 自置信度 | `0.7` | 耗时不到幂分布采样的一半且精度更高；8 候选 1 阶段与 8 路并行采样择优等开销下数学精度高 1.20 百分点 |
+| **超长思维链深度思考（3,000 至 16,384 词元）** | 8 候选、2 次前瞻、4 阶段（自动启用双粒子） | 末段置信增量 | `0.7` | 天然抵消共享前缀稀释；1.5B 上 +13.00 百分点零验证器反超 GRPO，27B 上实现 48 难题零回退提升 |
+| **高精度无外部模型数学求解** | 8 候选、2 次前瞻、4 阶段（自动启用双粒子） | 多数投票一致性 | `0.7` | `MATH-500` 达 79.60%（+7.20 百分点），无需外部奖励模型即可捕获理论搜索上限的 50% |
+| **已有监督微调基座且配备领域外部奖励模型** | 8 候选、2 次前瞻、4 阶段（自动启用双粒子） | 领域外部奖励模型 | `0.7` | 跨编程与跨架构（Llama-3.1）全面追平或超越强化学习成品模型（无需权重微调） |
 
-### Reproduction Commands
+---
 
-All evaluation scripts, tests, and figure generators live on this branch without touching `src/`:
+## 附录：评测代码与复现命令
 
-- **Evaluation Harness:** [`scripts/full_eval/run_full_suite.py`](../../scripts/full_eval/run_full_suite.py) (`datasets_eval.py`, `neural_verifiers.py`, `plot_figures.py`)
-- **Unit Tests:** [`tests/test_full_eval.py`](../../tests/test_full_eval.py)
-- **Publication Figures (300 DPI PNG + SVG):** [`docs/assets/full_eval/`](../assets/full_eval/)
+本实验分支的全部评测脚本、单元测试与制图代码均独立存放，未修改主分支核心代码目录：
+
+- **全量评测主程序与模块**：[`scripts/full_eval/run_full_suite.py`](../../scripts/full_eval/run_full_suite.py)、[`scripts/full_eval/datasets_eval.py`](../../scripts/full_eval/datasets_eval.py)、[`scripts/full_eval/neural_verifiers.py`](../../scripts/full_eval/neural_verifiers.py)、[`scripts/full_eval/plot_figures.py`](../../scripts/full_eval/plot_figures.py)
+- **单元测试**：[`tests/test_full_eval.py`](../../tests/test_full_eval.py)
+- **论文级配图文件（PNG 与 SVG）**：[`docs/assets/full_eval/`](../assets/full_eval/)
 
 ```bash
-# 1. Verify all 5 full datasets & offline verifiers
+# 1. 校验全部五个官方数据集与离线判题逻辑
 PYTHONPATH=src:. python3 -m scripts.full_eval.run_full_suite --verify-datasets --data-dir /content/data
 
-# 2. Example: Reproduce Exp 1 Qwen3-8B scaling arms on all 5 benchmarks
+# 2. 示例：复现 Qwen3-8B 在五个完整基准上的核心对比实验
 PYTHONPATH=src:. python3 -m scripts.full_eval.run_full_suite \
   --model Qwen/Qwen3-8B \
   --dataset humanevalplus,livecodebench,gpqa_diamond,math500,gsm8k \
@@ -368,7 +380,7 @@ PYTHONPATH=src:. python3 -m scripts.full_eval.run_full_suite \
   --gpu-memory-utilization 0.85 --concurrency 32 \
   --data-dir /content/data --output /content/results/exp1_qwen3_8b_{dataset}.jsonl
 
-# 3. Run local unit test & lint checks
+# 3. 运行本地单元测试与代码规范检查
 PYTHONPATH=src:.:tests pytest -q tests/test_full_eval.py
 ruff check scripts/full_eval tests/test_full_eval.py
 ```
