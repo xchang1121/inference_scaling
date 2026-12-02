@@ -118,7 +118,7 @@ def test_the_reasoner_chooses_a_thought_and_answers_from_it() -> None:
     assert reply.scaling["stopping_reason"] == "stop"
     assert reply.scaling["reward"] == settings["run"]["reward"] == "consilience"
     assert reply.scaling["reward_config"] == settings["rewards"]["consilience"]
-    assert reply.scaling["selection"] == "block_metropolized"
+    assert reply.scaling["selection"] == "categorical_cis"
     seeded = replace(prepared, seed=17)
     offset = len(backend.batches)
     first = reasoner.generate(seeded)

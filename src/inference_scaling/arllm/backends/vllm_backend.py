@@ -641,7 +641,8 @@ class VLLMBackend:
             detokenize=False, skip_special_tokens=False, spaces_between_special_tokens=False,
         )
 
-    def _generate(self, prompts: Sequence[Any], params: Any, fused: dict[str, FusedValues] | None = None) -> list[Any]:
+    def _generate(self, prompts: Sequence[Any], params: Any, fused: dict[str, FusedValues] | None = None,
+                  phases: Sequence[str] | None = None) -> list[Any]:
         """One engine call. With the fused worker every finished request's values are released, and kept in ``fused``."""
 
         if self._closed:
@@ -746,8 +747,12 @@ class VLLMBackend:
         fused: dict[str, FusedValues] = {}
         params = [self._sampling_params(request) for request in requests]
         self._bind_sampling_constraints(requests, params)
-        outputs = self._generate([self._prompt(request.prefix) for request in requests],
-                                 params, fused)
+        outputs = self._generate(
+            [self._prompt(request.prefix) for request in requests],
+            params,
+            fused,
+            phases=[request.phase for request in requests],
+        )
         if len(outputs) != len(requests):
             raise RuntimeError("vLLM returned an invalid number of request outputs")
         parsed = [self._sample_from_output(request, output, fused.get(str(getattr(output, "request_id", None))))
@@ -1041,7 +1046,8 @@ class AsyncVLLMBackend(VLLMBackend):
         now = time.monotonic()
         if now - self._kv_checked_at >= .05:
             self._kv_cached = max((float(metric.value) for metric in self._metrics()
-                                   if metric.name == "vllm:kv_cache_usage_perc"), default=0.0)
+                                   if metric.name in {"vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc"}),
+                                  default=0.0)
             self._kv_checked_at = now
         return self._kv_cached
 
@@ -1059,7 +1065,12 @@ class AsyncVLLMBackend(VLLMBackend):
         return AsyncGenerationSession(self)
 
     async def _stream_request(self, request, group, phase, checkpoint, emit) -> None:
-        from inference_scaling.arllm.backends.scheduling import Admission, GenerationEvent, SampleBuffer
+        from inference_scaling.arllm.backends.scheduling import (
+            Admission,
+            GenerationEvent,
+            SampleBuffer,
+            detect_verbatim_loop,
+        )
 
         request_id = self._next_request_id()
         params = self._sampling_params(request)
@@ -1067,9 +1078,11 @@ class AsyncVLLMBackend(VLLMBackend):
         prompt_length = len(self._model_prefix(request.prefix))
         item = Admission(request_id, group, prompt_length, request.max_new_tokens, phase)
         await self._admission.acquire(item)
-        total, cached, started, finished = 0, 0, False, False
+        total, cached, started, finished, loop_aborted = 0, 0, False, False, False
         outputs, events = 0, 0
         chunk, progressed = SampleBuffer(), False
+        all_tokens: list[int] = []
+        next_loop_check = 512
         try:
             kwargs = {"prompt": self._prompt(request.prefix), "sampling_params": params, "request_id": request_id}
             if self._lora_request is not None:
@@ -1081,9 +1094,16 @@ class AsyncVLLMBackend(VLLMBackend):
                 sample, _, output_cached, _ = self._sample_from_output(request, output)
                 cached = max(cached, output_cached)
                 total += len(sample.token_ids)
+                all_tokens.extend(sample.token_ids)
                 if total > request.max_new_tokens:
                     raise RuntimeError("stream exceeded its generation limit")
                 finished = bool(getattr(output, "finished", self._completion(output).finish_reason is not None))
+                if not finished and total >= next_loop_check:
+                    next_loop_check = total + 64
+                    if detect_verbatim_loop(all_tokens) is not None:
+                        loop_aborted = True
+                        finished = True
+                        sample = replace(sample, finish_reason="loop")
                 if sample.token_ids and not progressed:
                     self._admission.progress(request_id)
                     progressed = True
@@ -1098,11 +1118,13 @@ class AsyncVLLMBackend(VLLMBackend):
                     chunk = SampleBuffer()
                     if ready:
                         checkpoint = None
+                if loop_aborted:
+                    break
             if not finished:
                 raise RuntimeError("asynchronous vLLM stream omitted its terminal event")
         finally:
             try:
-                if started and not finished:
+                if started and (not finished or loop_aborted):
                     await self._engine.abort(request_id)
             finally:
                 if started:
@@ -1121,8 +1143,8 @@ class AsyncVLLMBackend(VLLMBackend):
                         self._engine_requests += 1
                         self._stream_outputs += outputs
                         self._stream_events += events
-                        self._cancelled_requests += int(not finished)
-                self._admission.finish(request_id, total if finished else None)
+                        self._cancelled_requests += int(not finished or loop_aborted)
+                self._admission.finish(request_id, total if (finished and not loop_aborted) else None)
 
     @classmethod
     def _create(cls, engine_arguments: dict[str, Any], tokenizer: Any, fused_logprobs: bool,
@@ -1152,13 +1174,14 @@ class AsyncVLLMBackend(VLLMBackend):
         return f"inference-scaling:{self.model_id}:{value}"
 
     async def _generate_one(self, prompt: Any, params: Any, fused: dict[str, FusedValues] | None = None,
-                            group: str | None = None) -> Any:
+                            group: str | None = None, phase: str = "rollout") -> Any:
+        from inference_scaling.arllm.backends.scheduling import Admission, detect_verbatim_loop
+
         request_id = self._next_request_id()
         admitted = self.scheduler_config.enabled
         if admitted:
-            from inference_scaling.arllm.backends.scheduling import Admission
             await self._admission.acquire(Admission(request_id, group or request_id,
-                                                    len(prompt["prompt_token_ids"]), params.max_tokens))
+                                                    len(prompt["prompt_token_ids"]), params.max_tokens, phase))
             params = copy(params)
             params.output_kind = self._streaming_output_kind
         kwargs = {"prompt": prompt, "sampling_params": params, "request_id": request_id}
@@ -1167,7 +1190,8 @@ class AsyncVLLMBackend(VLLMBackend):
         self._engine_requests_started(1)
         final = None
         tokens, text = [], []
-        logprobs, prompt_logprobs, progressed = None, None, False
+        logprobs, prompt_logprobs, progressed, loop_aborted = None, None, False, False
+        next_loop_check = 512
         try:
             async for output in self._engine.generate(**kwargs):
                 final = output
@@ -1181,38 +1205,57 @@ class AsyncVLLMBackend(VLLMBackend):
                     if tokens and not progressed:
                         self._admission.progress(request_id)
                         progressed = True
+                    if len(tokens) >= next_loop_check and not getattr(output, "finished", False):
+                        next_loop_check = len(tokens) + 64
+                        if detect_verbatim_loop(tokens) is not None:
+                            loop_aborted = True
+                            break
             if self._fused_logprobs:
                 # The worker keeps a request's values until released, whether or not the caller reads them.
                 released = self._merge_fused(await self._engine.collective_rpc("pop_fused_logprobs", args=((request_id,),)))
                 if fused is not None:
                     fused.update(released)
         finally:
-            self._engine_requests_finished(1)
-            if admitted:
-                self._admission.finish(request_id)
+            try:
+                if loop_aborted:
+                    await self._engine.abort(request_id)
+            finally:
+                self._engine_requests_finished(1)
+                if admitted:
+                    self._admission.finish(
+                        request_id,
+                        len(tokens) if (final is not None and not loop_aborted and phase != "prefix") else None,
+                    )
         if final is None:
             raise RuntimeError("asynchronous vLLM request returned no output")
         if admitted:
             completion = self._completion(final)
             completion.token_ids, completion.logprobs = tokens, logprobs
+            if loop_aborted:
+                completion.finish_reason = "loop"
             if hasattr(completion, "text"):
                 completion.text = "".join(text)
             if prompt_logprobs is not None:
                 final.prompt_logprobs = prompt_logprobs
         return final
 
-    async def _generate_many(self, prompts: Sequence[Any], params: Any, fused: dict[str, FusedValues] | None) -> list[Any]:
+    async def _generate_many(self, prompts: Sequence[Any], params: Any, fused: dict[str, FusedValues] | None,
+                             phases: Sequence[str] | None = None) -> list[Any]:
         policies = params if isinstance(params, list) else [params] * len(prompts)
         if len(policies) != len(prompts):
             raise ValueError("the number of vLLM sampling policies must match the prompts")
+        phase_list = list(phases) if phases is not None else ["rollout"] * len(prompts)
+        if len(phase_list) != len(prompts):
+            raise ValueError("the number of vLLM scheduling phases must match the prompts")
         group = self._next_request_id()
-        return list(await asyncio.gather(*(self._generate_one(prompt, policy, fused, group)
-                                           for prompt, policy in zip(prompts, policies, strict=True))))
+        return list(await asyncio.gather(*(self._generate_one(prompt, policy, fused, group, phase)
+                                           for prompt, policy, phase in zip(prompts, policies, phase_list, strict=True))))
 
-    def _generate(self, prompts: Sequence[Any], params: Any, fused: dict[str, FusedValues] | None = None) -> list[Any]:
+    def _generate(self, prompts: Sequence[Any], params: Any, fused: dict[str, FusedValues] | None = None,
+                  phases: Sequence[str] | None = None) -> list[Any]:
         if self._closed:
             raise RuntimeError("vLLM backend is closed")
-        return self._runner.run(self._generate_many(tuple(prompts), params, fused))
+        return self._runner.run(self._generate_many(tuple(prompts), params, fused, phases))
 
     def _beam_score(self, tokens: Sequence[int], cumulative_logprob: float) -> float:
         length = len(tokens)

@@ -18,7 +18,7 @@ def test_cli_defaults_and_reward_rules(monkeypatch) -> None:
     assert choices == Choices("is", "ar", "consilience", "gsm8k") and output == Path("results")
     settings = load_settings()
     assert settings["ar"]["algorithms"]["is"] == {
-        "candidate_count": 8, "rollout_count": 2, "stages": 4,
+        "candidate_count": 4, "rollout_count": 1, "stages": 2,
     }
     assert settings["rewards"]["self_certainty"] == {
         "temperature": 0.25, "score_temperature": 0.7, "scope": "thinking",
@@ -251,7 +251,7 @@ def test_converged_is_runs_inside_thinking_scope_and_records_stage_metadata(ar_s
     assert record["output"]["sampling_scope"] == "thinking" and record["correct"]
     assert record["trace"]["stages"] == 2
     assert record["trace"]["beam_particles"] == 1
-    assert record["trace"]["selection"] == "block_metropolized"
+    assert record["trace"]["selection"] == "categorical_cis"
     assert len(record["trace"]["steps"]) >= 1
 
 

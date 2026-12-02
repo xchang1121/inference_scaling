@@ -130,8 +130,8 @@ class Reasoner:
         return {
             "engine": self.pipeline.capabilities().to_dict() if self.pipeline is not None else None,
             "reward": self.reward_kind,
-            "selection": "block_metropolized",
-            "beam_particles": 2 if s >= 3 and m >= 4 else 1,
+            "selection": "categorical_cis",
+            "beam_particles": 1,
             "defaults": {
                 "candidate_count": m,
                 "rollout_count": int(is_cfg["rollout_count"]),
@@ -275,7 +275,7 @@ class Reasoner:
             "stages": config.stages, "beam_particles": config.beam_particles,
             "stage0_block_size": config.stage0_block_size,
             "reward": self.reward_kind, "reward_config": dict(self.reward_settings),
-            "selection": "block_metropolized",
+            "selection": "categorical_cis",
             "final_pool_limit": config.final_pool_limit,
             "sampling_plans": [step.sampling_plan for step in outcome.steps],
             "stopping_policy": "logical" if deadline is None else "wall_clock",

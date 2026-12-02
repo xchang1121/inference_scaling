@@ -4,7 +4,13 @@ import pytest
 
 from inference_scaling.arllm.algorithms.conditional_is import ConditionalISAdapter, RetainedSequence, run_conditional_is
 from inference_scaling.arllm.algorithms.config import ConditionalISConfig
-from inference_scaling.arllm.backends.scheduling import Admission, AdmissionQueue, SampleBuffer, SchedulerConfig
+from inference_scaling.arllm.backends.scheduling import (
+    Admission,
+    AdmissionQueue,
+    SampleBuffer,
+    SchedulerConfig,
+    detect_verbatim_loop,
+)
 from tests.simulation import SimulatedBackend
 from inference_scaling.arllm.backends.statistics import StatisticRecorder
 from inference_scaling.arllm.backends.stopping import StoppedSequenceBackend
@@ -166,3 +172,25 @@ def test_exhaustive_transition_matrix_and_target_invariance():
     assert len(report["states"]) == 4
     assert all(case["maximum_matrix_difference"] == 0 for case in report["schedules"])
     assert all(case["target_invariance_max_error"] < 1e-14 for case in report["schedules"])
+
+
+def test_detect_verbatim_loop_catches_infinite_cycles_without_false_positives():
+    # Legitimate non-cyclic long reasoning trace (8,000 tokens) with a recurring formula never triggers.
+    normal = []
+    for k in range(400):
+        normal.extend(range(10000 + k * 20, 10000 + k * 20 + 18))
+        if k % 15 == 0:
+            normal.extend(range(10, 22))  # recurring 12-token math formula
+    assert detect_verbatim_loop(normal) is None
+    # Moderate repetition (e.g. 5 copies of a 20-token line) does NOT trigger.
+    mild = list(range(500)) + list(range(20)) * 5
+    assert detect_verbatim_loop(mild) is None
+    # Exact 1-token runaway loop (>= 512 identical tokens) triggers with period 1.
+    assert detect_verbatim_loop(list(range(300)) + [42] * 512) == 1
+    # Exact 64-token block loop repeated 8 times (512 cyclic tokens) triggers with period 64.
+    assert detect_verbatim_loop(list(range(300)) + list(range(200, 264)) * 8) == 64
+    # Whole-window 8-gram collapse past 6,144 tokens triggers cleanly.
+    quasi = list(range(4500))
+    for k in range(100):
+        quasi.extend([9000 + k, *range(10, 40)])
+    assert detect_verbatim_loop(quasi) == 8

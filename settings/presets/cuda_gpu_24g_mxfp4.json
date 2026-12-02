@@ -183,7 +183,7 @@
       },
       "is": {
         "candidate_count": 4,
-        "rollout_count": 2,
+        "rollout_count": 1,
         "stages": 2
       }
     }

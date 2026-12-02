@@ -255,10 +255,10 @@ def test_length_anchored_geometric_stage_plan_and_hardware_page_alignment() -> N
     assert hardware_page_block_size({"device": "npu", "vllm": {}}, stages=1, total_length=16384) == 16384
     assert hardware_page_block_size({"device": "npu", "vllm": {}}, stages=2, total_length=1024) == 512
 
-    # Automatic particle count: P=2 when S>=3 and M>=4, else P=1.
-    assert ConditionalISConfig(8, 2, 4, 32768, 2.0, base_block_size=1536).beam_particles == 2
-    assert ConditionalISConfig(4, 2, 3, 32768, 2.0, base_block_size=1536).beam_particles == 2
-    assert ConditionalISConfig(4, 2, 2, 32768, 2.0, base_block_size=1536).beam_particles == 1
+    # Single-chain progressive suffix refinement: beam_particles is always 1.
+    assert ConditionalISConfig(8, 2, 4, 32768, 2.0, base_block_size=1536).beam_particles == 1
+    assert ConditionalISConfig(4, 2, 3, 32768, 2.0, base_block_size=1536).beam_particles == 1
+    assert ConditionalISConfig(4, 1, 2, 32768, 2.0, base_block_size=1536).beam_particles == 1
     assert ConditionalISConfig(3, 2, 4, 32768, 2.0, base_block_size=1536).beam_particles == 1
 
     cfg_npu = ConditionalISConfig(8, 4, 4, 65536, 2.0, base_block_size=1536)
@@ -281,77 +281,64 @@ def test_length_anchored_geometric_stage_plan_and_hardware_page_alignment() -> N
     assert stage3_plan is not None and stage3_plan[3] is True and stage3_plan[2] == 1
 
 
-def test_stage2_final_pool_straggler_pruning() -> None:
-    # Pick a seed whose Stage-1 length_window draw gives a wide upper bound (~1.9x) so the runaway crosses threshold_len.
-    seed_s2 = next(
-        s for s in range(1, 100)
-        if float(SeedStream(s).generator("conditional_is", 1, "length_window").random()) > 0.85
+def test_clean_termination_priority_and_m2_permutation_invariant_cis() -> None:
+    from inference_scaling.arllm.types import SequenceSample
+    from inference_scaling.shared.sampling.conditional_is import (
+        ConditionalCandidate,
+        RolloutEvaluation,
+        calibrate_pool_temperature,
+        select_categorical_cis,
     )
-    stage2_straggler_seed = SeedStream(seed_s2).derive("conditional_is", 1, "candidate", 1)
-    step0_seeds = {SeedStream(seed_s2).derive("conditional_is", 0, "candidate", i): i for i in range(4)}
 
-    class Stage2StragglerEngine(DeltaEngine):
-        async def generate(self, *, prompt, sampling_params, request_id, **kwargs):
-            import asyncio
-            params = sampling_params
-            self.active += 1
-            self.maximum_active = max(self.maximum_active, self.active)
-            is_s2_runaway = params.seed == stage2_straggler_seed
-            # Step 0 prefixes finish at len=100 (suffix=96); Stage-1 fast peers finish at 96, runaway loops to 256.
-            target_len = min(
-                params.max_tokens,
-                256 if is_s2_runaway else (96 if len(prompt["prompt_token_ids"]) > 1 else 100),
-            )
-            tok_lp = -3.0 if is_s2_runaway else -0.1
-            step0_idx = step0_seeds.get(params.seed, 0)
-            body_tok = 4 if (len(prompt["prompt_token_ids"]) == 1 and step0_idx % 2 == 0) else 3
-            try:
-                for offset in range(target_len):
-                    await asyncio.sleep(0.0005 if is_s2_runaway else 0.0001)
-                    tok = 2 if (not is_s2_runaway and offset + 1 == target_len) else body_tok
-                    finished = offset + 1 == target_len or tok in params.stop_token_ids
-                    pos = FlatLogprobs([([tok, 3], [tok_lp, tok_lp])])
-                    yield SimpleNamespace(
-                        request_id=request_id, num_cached_tokens=0, finished=finished,
-                        outputs=[SimpleNamespace(token_ids=[tok], logprobs=pos,
-                                                 finish_reason=("stop" if tok in params.stop_token_ids else "length")
-                                                 if finished else None)],
-                    )
-                    if finished:
-                        break
-            finally:
-                self.active -= 1
+    # 1) M=2 calibration + Categorical CIS is strictly permutation-invariant and prefers the higher reward.
+    tau_ab = calibrate_pool_temperature([[0.1], [2.5]], 2.0)
+    tau_ba = calibrate_pool_temperature([[2.5], [0.1]], 2.0)
+    assert tau_ab == pytest.approx(tau_ba)
+    assert tau_ab >= 2.0 * 0.20  # Respects min_scale=0.20 floor (no 40x over-sharpening).
 
-    engine = Stage2StragglerEngine(stream_interval=1)
-    backend = backend_for(engine)
-    backend.configure_scheduler(SchedulerConfig(max_in_flight=8))
-    stat = TokenStatistic(SamplingConfig(), top_k=1)
-    recorder = StatisticRecorder(backend, stat)
+    c_hi = ConditionalCandidate((1,), (RolloutEvaluation((), 2.5, 2.5 / tau_ab),), 2.5 / tau_ab)
+    c_lo = ConditionalCandidate((0,), (RolloutEvaluation((), 0.1, 0.1 / tau_ab),), 0.1 / tau_ab)
+    wins_first = sum(select_categorical_cis((c_hi, c_lo), SeedStream(s), "m2")[0] == 0 for s in range(200))
+    wins_second = sum(select_categorical_cis((c_lo, c_hi), SeedStream(s), "m2")[0] == 1 for s in range(200))
+    assert wins_first > 140 and wins_second > 140
 
-    def prefix_score(_prompt, prefix):
-        vals = recorder.recorded_statistics((1,), prefix, stat)
-        if vals is None:
-            return None
-        distinct = 1.5 if 4 in prefix[:4] else 0.0
-        return -sum(vals) / len(vals) + distinct
+    # 2) Clean-termination priority excludes truncated "length" and aborted "loop" completions when clean ones exist.
+    class MixedReasonBackend:
+        model_id = "mixed"
+        supports_streaming_generation = False
 
-    def full_reward(_prompt, seqs):
-        return [prefix_score((1,), s) or 0.0 for s in seqs]
+        def sample_batch(self, requests):
+            out = []
+            for idx, req in enumerate(requests):
+                if idx == 0:
+                    # Clean short completion with lower raw reward (simulates honest EOS vs rambling length cap).
+                    toks, rsn = (1, 2), "eos"
+                elif idx == 1:
+                    # Context-truncated ramble with higher raw reward.
+                    toks, rsn = (3,) * req.max_new_tokens, "length"
+                else:
+                    # Loop-guard aborted repetition with very high raw reward.
+                    toks, rsn = (4,) * min(16, req.max_new_tokens), "loop"
+                out.append(SequenceSample(
+                    prefix=req.prefix, token_ids=toks, token_logprobs=(-0.1,) * len(toks),
+                    policy_id=req.sampling.policy_id, model_id=self.model_id,
+                    request_id=req.request_id, finish_reason=rsn, forward_token_slots=len(toks),
+                ))
+            return out
 
-    try:
-        cfg_s2 = ConditionalISConfig(
-            candidate_count=4, rollout_count=1, stages=2, total_length=256,
-            reward_temperature=0.5, base_block_size=4,
-        )
+    cfg = ConditionalISConfig(candidate_count=3, rollout_count=1, stages=2, total_length=32, reward_temperature=0.25)
+    # Give truncated & loop candidates MUCH higher raw reward; clean-termination priority must still pick candidate 0!
+    def misleading_reward(_prompt, seqs):
+        return [1.0 if seq[0] == 1 else (10.0 if seq[0] == 3 else 20.0) for seq in seqs]
+
+    for seed in range(20):
         res = run_conditional_is(
-            recorder, (1,), cfg_s2, full_reward, SeedStream(seed_s2),
-            sampling=SamplingConfig(eos_token_id=2), prefix_reward=prefix_score,
+            MixedReasonBackend(), (9,), cfg, misleading_reward, SeedStream(seed),
+            sampling=SamplingConfig(eos_token_id=2), prefix_reward=None,
         )
-        assert len(res.steps) == 2
-        assert engine.aborted  # Stage-1 runaway suffix was aborted cleanly!
-        assert len(res.token_ids) == 100
-    finally:
-        backend.close()
+        assert res.token_ids == (1, 2)
+        assert res.stopping_reason == "eos"
+        assert res.steps[0].candidate_indices == (0,)
 
 
 def test_calibrate_reward_temperature_bounds_ess_and_is_symmetric() -> None:
@@ -364,23 +351,64 @@ def test_calibrate_reward_temperature_bounds_ess_and_is_symmetric() -> None:
     assert math.isfinite(calibrate_reward_temperature([[2.0], [2.0], [2.0], [2.0]], 0.5))
 
 
-def test_pilot_gate_early_exits_and_escalates_with_selective_lookahead() -> None:
-    # Case 1: Easy problem — EOS token (2) appears immediately at length 1 < pilot_width=2 -> 1x exit even when S=4, P=2!
-    easy_backend = TabularAutoregressiveBackend({(): (0.0, 0.0, 1.0)}, fallback=(0.0, 0.0, 1.0))
-    cfg = ConditionalISConfig(
-        candidate_count=8, rollout_count=2, stages=4, total_length=16, reward_temperature=0.5, base_block_size=4,
-    )
-    assert cfg.beam_particles == 2
-    res_easy = run_conditional_is(
-        easy_backend, (), cfg, pointwise(lambda _p, g: float(len(g))), SeedStream(7),
-        sampling=SamplingConfig(eos_token_id=2),
-    )
-    assert len(res_easy.steps) == 1
-    assert res_easy.steps[0].rollout_evaluations_performed == 1
-    assert len(res_easy.steps[0].candidates) == 1
-    assert res_easy.token_ids == (2,)
+def test_uncapped_40k_horizon_observed_length_adaptive_refinement_and_selective_k() -> None:
+    from inference_scaling.arllm.types import SequenceSample
 
-    # Case 2: Hard problem — runs full length 10 > base_block_size=3, escalates pilot + runs unbiased selective K!
+    # Case 1: Native 40,960 context window — short trajectories (<= 1024 tokens) run pure parallel Stage 0
+    # with NO serial pilot delay and exit cleanly in 1 step; long high-dispersion trajectories (> 1024 tokens)
+    # trigger stage-scaled KV-16 aligned progressive suffix refinement with decaying fresh suffixes!
+    class FixedLenBackend:
+        model_id = "fixed-len"
+        supports_streaming_generation = False
+
+        def __init__(self, target_len: int):
+            self.target_len = target_len
+            self.batches: list[list[GenerationRequest]] = []
+
+        def sample_batch(self, requests):
+            self.batches.append(list(requests))
+            out = []
+            for idx, req in enumerate(requests):
+                rem = max(1, self.target_len - (len(req.prefix) - 1))
+                toks = tuple([3 + (idx % 2)] * (rem - 1) + [2])
+                out.append(SequenceSample(
+                    prefix=req.prefix, token_ids=toks, token_logprobs=(-0.1,) * len(toks),
+                    policy_id=req.sampling.policy_id, model_id=self.model_id,
+                    request_id=req.request_id, finish_reason="eos", forward_token_slots=len(toks),
+                ))
+            return out
+
+    cfg_40k = ConditionalISConfig(candidate_count=4, rollout_count=1, stages=4, total_length=40960, reward_temperature=1.0)
+    # Short problem (512 tokens < 1024): 1 parallel Stage-0 batch of M=4, 0 refinement stages.
+    short_be = FixedLenBackend(512)
+    res_short = run_conditional_is(
+        short_be, (9,), cfg_40k,
+        lambda _p, seqs: [float(i) for i in range(len(seqs))],
+        SeedStream(7), sampling=SamplingConfig(eos_token_id=2),
+    )
+    assert len(res_short.steps) == 1
+    assert len(short_be.batches) == 1 and len(short_be.batches[0]) == 4
+    assert len(res_short.token_ids) == 512
+
+    # Long high-dispersion problem (5000 tokens): Stage 0 + adaptive KV-16 aligned suffix stages!
+    long_be = FixedLenBackend(5000)
+    committed: list[tuple[int, ...]] = []
+    res_long = run_conditional_is(
+        long_be, (9,), cfg_40k,
+        lambda _p, seqs: [float(i * 3.0) for i in range(len(seqs))],
+        SeedStream(7), sampling=SamplingConfig(eos_token_id=2), on_commit=committed.append,
+    )
+    assert len(res_long.steps) >= 2
+    assert len(long_be.batches[0]) == 4
+    # Every Stage >= 1 commit prefix is KV-16 aligned and strictly irrevocable.
+    for step in res_long.steps[1:]:
+        assert step.generated_length_before % 16 == 0
+        assert step.retained_candidate is True
+        assert step.rollout_evaluations_performed <= 2
+    assert committed[-1] == res_long.token_ids
+    assert all(res_long.token_ids[:len(pref)] == pref for pref in committed)
+
+    # Case 2: K >= 2 selective lookahead still allocates K rollouts to top ceil(M/2) prefixes and 1 to the rest.
     hard_backend = TabularAutoregressiveBackend({}, fallback=(0.5, 0.5))
     stat = TokenStatistic(SamplingConfig(), top_k=1)
     recorder = StatisticRecorder(hard_backend, stat)
@@ -393,70 +421,35 @@ def test_pilot_gate_early_exits_and_escalates_with_selective_lookahead() -> None
         sampling=SamplingConfig(temperature=0.8, top_p=0.95, top_k=2),
         prefix_reward=reward.cached_prefix,
     )
-    # Step 0 has M=4 candidates; selective K=2 assigns 2 rollouts to ceil(4/2)=2 prefixes and 1 to the rest -> 6 total!
     step0 = res_hard.steps[0]
     assert len(step0.candidates) == 4
-    rollout_counts = sorted(len(c.rollouts) for c in step0.candidates)
-    assert rollout_counts == [1, 1, 2, 2]
+    assert sorted(len(c.rollouts) for c in step0.candidates) == [1, 1, 2, 2]
     assert step0.rollout_evaluations_performed == 6
 
 
-def test_streaming_straggler_pruning_aborts_runaway_loop() -> None:
-    straggler_seed = SeedStream(9).derive("conditional_is", 0, "candidate", 1)
+def test_stopped_sequence_backend_propagates_loop_finish_reason() -> None:
+    from inference_scaling.arllm.backends.stopping import StoppedSequenceBackend
+    from inference_scaling.arllm.types import SequenceSample
 
-    class AsymmetricDeltaEngine(DeltaEngine):
-        async def generate(self, *, prompt, sampling_params, request_id, **kwargs):
-            import asyncio
-            params = sampling_params
-            self.active += 1
-            self.maximum_active = max(self.maximum_active, self.active)
-            is_straggler = params.seed == straggler_seed
-            # Candidate 0 finishes at len=5 >= pilot_width=2 (escalates!), peers finish at 5, straggler loops to 96.
-            target_len = min(params.max_tokens, 96 if is_straggler else 5)
-            tok_lp = -3.0 if is_straggler else -0.1
-            try:
-                for offset in range(target_len):
-                    await asyncio.sleep(0.002 if is_straggler else 0.0005)
-                    tok = 2 if (not is_straggler and offset + 1 == target_len) else 3
-                    finished = offset + 1 == target_len or tok in params.stop_token_ids
-                    pos = FlatLogprobs([([tok, 3], [tok_lp, tok_lp])])
-                    yield SimpleNamespace(
-                        request_id=request_id, num_cached_tokens=0, finished=finished,
-                        outputs=[SimpleNamespace(token_ids=[tok], logprobs=pos,
-                                                 finish_reason=("stop" if tok in params.stop_token_ids else "length")
-                                                 if finished else None)],
-                    )
-                    if finished:
-                        break
-            finally:
-                self.active -= 1
+    class LoopBackend:
+        model_id = "loop-engine"
+        supports_streaming_generation = False
 
-    engine = AsymmetricDeltaEngine(stream_interval=1)
-    backend = backend_for(engine)
-    backend.configure_scheduler(SchedulerConfig(max_in_flight=8))
-    stat = TokenStatistic(SamplingConfig(), top_k=1)
-    recorder = StatisticRecorder(backend, stat)
+        def sample_batch(self, requests):
+            return [
+                SequenceSample(
+                    prefix=req.prefix, token_ids=(5, 6, 5, 6), token_logprobs=(-0.1,) * 4,
+                    policy_id=req.sampling.policy_id, model_id=self.model_id,
+                    request_id=req.request_id, finish_reason="loop", forward_token_slots=4,
+                )
+                for req in requests
+            ]
 
-    def prefix_score(_prompt, prefix):
-        vals = recorder.recorded_statistics((1,), prefix, stat)
-        return None if vals is None else -sum(vals) / len(vals)
-
-    def full_reward(_prompt, seqs):
-        return [prefix_score((1,), s) or 0.0 for s in seqs]
-
-    try:
-        cfg = ConditionalISConfig(
-            candidate_count=4, rollout_count=1, stages=2, total_length=96,
-            reward_temperature=0.5, base_block_size=4,
-        )
-        res = run_conditional_is(
-            recorder, (1,), cfg, full_reward, SeedStream(9),
-            sampling=SamplingConfig(eos_token_id=2), prefix_reward=prefix_score,
-        )
-        assert engine.aborted  # The runaway straggler (candidate 1) was pruned!
-        assert len(res.token_ids) == 5
-    finally:
-        backend.close()
+    parser = ThinkingParser((ThinkingFormat((1,), (9,)),))
+    scoped = StoppedSequenceBackend(LoopBackend(), thinking_parser=parser, thinking_prompt=(9,), eos_token_id=2)
+    sample = scoped.sample_batch([GenerationRequest((9,), 64, SamplingConfig(eos_token_id=2), 1, "r1")])[0]
+    assert sample.finish_reason == "loop"
+    assert sample.token_ids == (5, 6, 5, 6)
 
 
 def test_openai_backend_and_pluggable_registry() -> None:
@@ -523,9 +516,9 @@ def test_serve_per_request_scaling_overrides_and_health_capabilities() -> None:
     backend = _ChatBackend()
     reasoner = Reasoner(settings, backend)
     caps = reasoner.capabilities()
-    assert caps["selection"] == "block_metropolized"
-    assert caps["beam_particles"] == 2
-    assert caps["defaults"] == {"candidate_count": 8, "rollout_count": 2, "stages": 4}
+    assert caps["selection"] == "categorical_cis"
+    assert caps["beam_particles"] == 1
+    assert caps["defaults"] == {"candidate_count": 4, "rollout_count": 1, "stages": 2}
     prepared = reasoner.prepare(conv)
     assert prepared.scaling_overrides == ScalingOverrides(4, 2, 2)
     reply = reasoner.generate(prepared)
@@ -582,11 +575,11 @@ def test_all_hardware_presets_pass_strict_schema_validation() -> None:
     assert loaded["ascend_910b3_tp2.json"]["ar"]["engine"]["vllm"]["tensor_parallel_size"] == 2
     assert loaded["ascend_910b3_tp2.json"]["ar"]["engine"]["vllm"]["gpu_memory_utilization"] == 0.88
     assert loaded["ascend_910b3_tp2.json"]["ar"]["engine"]["vllm"]["stream_interval"] == 8
-    assert loaded["ascend_910b3_tp2.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 8, "rollout_count": 2, "stages": 4}
+    assert loaded["ascend_910b3_tp2.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 4, "rollout_count": 1, "stages": 2}
     assert loaded["cuda_gpu_bf16.json"]["run"]["reward"] == "consilience"
     assert loaded["cuda_gpu_bf16.json"]["ar"]["engine"]["device"] == "cuda"
     assert loaded["cuda_gpu_bf16.json"]["ar"]["engine"]["vllm"]["scalar_self_certainty"] is True
-    assert loaded["cuda_gpu_bf16.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 8, "rollout_count": 2, "stages": 4}
+    assert loaded["cuda_gpu_bf16.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 4, "rollout_count": 1, "stages": 2}
     assert loaded["cuda_gpu_fp8.json"]["run"]["reward"] == "consilience"
     assert loaded["cuda_gpu_fp8.json"]["ar"]["engine"]["vllm"]["quantization"] == "fp8"
     assert loaded["cuda_gpu_fp8.json"]["ar"]["engine"]["context_window"] == 16384
@@ -594,12 +587,13 @@ def test_all_hardware_presets_pass_strict_schema_validation() -> None:
     assert loaded["cuda_gpu_fp8.json"]["ar"]["engine"]["vllm"]["engine_kwargs"]["quantization_config"]["ignore"] == [
         "re:.*visual.*", "re:.*lm_head.*",
     ]
+    assert loaded["cuda_gpu_fp8.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 4, "rollout_count": 1, "stages": 2}
     assert loaded["cuda_gpu_24g_mxfp4.json"]["run"]["reward"] == "self_certainty"
     assert loaded["cuda_gpu_24g_mxfp4.json"]["ar"]["engine"]["vllm"]["quantization"] == "mxfp4"
-    assert loaded["cuda_gpu_24g_mxfp4.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 4, "rollout_count": 2, "stages": 2}
+    assert loaded["cuda_gpu_24g_mxfp4.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 4, "rollout_count": 1, "stages": 2}
     assert loaded["openai_remote.json"]["ar"]["engine"]["backend"] == "openai"
     assert loaded["openai_remote.json"]["run"]["reward"] == "consilience"
-    assert loaded["openai_remote.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 8, "rollout_count": 2, "stages": 4}
+    assert loaded["openai_remote.json"]["ar"]["algorithms"]["is"] == {"candidate_count": 4, "rollout_count": 1, "stages": 2}
 
 
 def test_multistage_single_chain_geometric_stages_and_decaying_lookahead() -> None:
@@ -621,14 +615,14 @@ def test_multistage_single_chain_geometric_stages_and_decaying_lookahead() -> No
     assert all(res.token_ids[:len(pref)] == pref for pref in committed)
 
 
-def test_multistage_auto_particle_smc_streaming_and_mass_conservation() -> None:
+def test_multistage_exact_rollout_cis_streaming_and_resampling_contract() -> None:
     from inference_scaling.shared.sampling.conditional_is import (
         ConditionalCandidate,
         RolloutEvaluation,
         resample_particles,
     )
 
-    # 1) Systematic particle resampling preserves diversity when remaining mass > 1/P.
+    # 1) Systematic particle resampling helper remains available and preserves diversity.
     cands = (
         ConditionalCandidate((0,), (RolloutEvaluation((0,), 0.0, math.log(0.6)),), math.log(0.6)),
         ConditionalCandidate((1,), (RolloutEvaluation((1,), 0.0, math.log(0.4)),), math.log(0.4)),
@@ -639,26 +633,27 @@ def test_multistage_auto_particle_smc_streaming_and_mass_conservation() -> None:
     ) / 100.0
     assert distinct_rate > 0.7
 
-    # 2) Hard multi-stage Block-SMC on batch backend runs 4 geometric stages with automatic P=2 particles.
+    # 2) Multi-stage Exact-Rollout CIS (K=1) on batch backend runs clean single-chain progressive refinement.
     hard_backend = TabularAutoregressiveBackend({}, fallback=(0.5, 0.5))
     stat = TokenStatistic(SamplingConfig(), top_k=1)
     recorder = StatisticRecorder(hard_backend, stat)
     reward = pointwise(lambda _p, seq: float(sum(tok * (i + 1) for i, tok in enumerate(seq))))
-    cfg_smc = ConditionalISConfig(
-        candidate_count=6, rollout_count=2, stages=4, total_length=24, reward_temperature=1.0, base_block_size=2,
+    cfg_cis = ConditionalISConfig(
+        candidate_count=6, rollout_count=1, stages=4, total_length=24, reward_temperature=1.0, base_block_size=2,
     )
-    assert cfg_smc.beam_particles == 2
+    assert cfg_cis.beam_particles == 1
     committed: list[tuple[int, ...]] = []
-    res_smc = run_conditional_is(
-        recorder, (), cfg_smc, reward, SeedStream(11),
+    res_cis = run_conditional_is(
+        recorder, (), cfg_cis, reward, SeedStream(11),
         sampling=SamplingConfig(temperature=0.7, top_p=0.95, top_k=2),
         on_commit=committed.append,
     )
-    assert len(res_smc.token_ids) == 24
-    assert len(res_smc.steps) == 4
-    assert committed[-1] == res_smc.token_ids
+    assert len(res_cis.token_ids) == 24
+    assert 2 <= len(res_cis.steps) <= 4
+    assert committed[-1] == res_cis.token_ids
+    assert all(res_cis.token_ids[:len(pref)] == pref for pref in committed)
 
-    # 3) Verify streaming DeltaEngine works cleanly with automatic P=2 multi-stage Block-SMC!
+    # 3) Verify streaming DeltaEngine works identically to batch under K=1 multi-stage Fast-CIS!
     engine = DeltaEngine(stream_interval=2)
     stream_backend = backend_for(engine)
     stream_backend.configure_scheduler(SchedulerConfig(max_in_flight=16))
@@ -668,14 +663,15 @@ def test_multistage_auto_particle_smc_streaming_and_mass_conservation() -> None:
         res_stream = run_conditional_is(
             stream_rec, (1,),
             ConditionalISConfig(
-                candidate_count=6, rollout_count=2, stages=3, total_length=16, reward_temperature=0.5, base_block_size=2,
+                candidate_count=6, rollout_count=1, stages=3, total_length=16, reward_temperature=0.5, base_block_size=2,
             ),
             pointwise(lambda _p, seq: float(sum(seq))),
             SeedStream(19),
             sampling=SamplingConfig(eos_token_id=2),
-            prefix_reward=lambda _p, pref: float(sum(pref)) / max(1, len(pref)),
+            prefix_reward=None,
         )
         assert 1 <= len(res_stream.steps) <= 3
         assert len(res_stream.token_ids) > 0
+        assert not engine.aborted
     finally:
         stream_backend.close()

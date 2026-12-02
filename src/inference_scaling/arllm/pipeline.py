@@ -394,7 +394,7 @@ class ScalingPipeline:
         trace["beam_particles"] = config.beam_particles
         trace["stage0_block_size"] = config.stage0_block_size
         trace["final_pool_limit"] = config.final_pool_limit
-        trace["selection"] = "block_metropolized"
+        trace["selection"] = "categorical_cis"
         kept_reward = float(result.steps[-1].selected.rollouts[result.steps[-1].completion_index].reward)
         return ScalingResult(
             tokens=tokens,

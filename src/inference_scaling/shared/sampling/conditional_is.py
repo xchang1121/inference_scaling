@@ -1,10 +1,10 @@
-"""Conditional IS weights, block-Metropolized selection, and SMC particle resampling.
+"""Conditional IS weights, calibrated Categorical IS selection, and resampling.
 
 Independent of the generation backend. Each candidate block is weighted by the
-mean ``exp(reward / temperature)`` of its completions; selection uses the
-block-Metropolized kernel (merging identical block mass before transferring),
-and multi-particle stages resample systematically to avoid premature mode
-collapse.
+mean ``exp(reward / temperature)`` of its completions; selection uses
+permutation-invariant exact Categorical IS with scale-safe ESS temperature
+calibration, while keeping block-Metropolized and systematic resampling helpers
+available.
 """
 
 from __future__ import annotations
@@ -242,6 +242,72 @@ def resample_particles(
     return pairs
 
 
+def select_categorical_cis(
+    candidates: Sequence[ConditionalCandidate],
+    seeds: SeedStream,
+    *key: object,
+    eligible_indices: Sequence[int] | None = None,
+) -> tuple[int, int]:
+    """Exact permutation-invariant Categorical IS selection over ``(candidate, rollout)`` pairs.
+
+    Each rollout carries leaf log-weight ``log_weight - log(len(candidate.rollouts))``
+    so candidate group mass matches ``weigh(...)`` without any index-order bias
+    (including at ``M = 2``). When ``eligible_indices`` is provided, selection is
+    restricted to those candidate indices (e.g., clean non-truncated completions).
+    """
+    if not candidates or any(not candidate.rollouts for candidate in candidates):
+        raise ValueError("Categorical IS selection requires non-empty candidate groups")
+    indices = list(range(len(candidates))) if eligible_indices is None else list(eligible_indices)
+    if not indices:
+        raise ValueError("Categorical IS selection requires at least one eligible candidate")
+    labels = [(m, k) for m in indices for k in range(len(candidates[m].rollouts))]
+    logs = [candidates[m].rollouts[k].log_weight - log(len(candidates[m].rollouts)) for m, k in labels]
+    if not all(np.isfinite(val) for val in logs):
+        raise ValueError("Categorical IS selection requires finite complete rollout weights")
+    if len(labels) == 1:
+        return labels[0]
+    probs = normalize_log_weights(logs)
+    u = float(seeds.generator(*key, "categorical_cis").random())
+    return labels[categorical_index_from_uniform(probs, u)]
+
+
+def calibrate_pool_temperature(
+    reward_groups: Sequence[Sequence[float]],
+    base_temperature: float,
+    *,
+    min_scale: float = 0.20,
+    max_scale: float = 4.0,
+    max_ess_fraction: float = 0.45,
+) -> float:
+    """Scale-safe symmetric temperature calibration for candidate pools of any size ``>= 2``.
+
+    Prevents both greedy reward-hacking (too low ESS) and near-uniform dilution
+    (too high ESS) across verifier-free rewards of differing scales while bounding
+    downward sharpening at ``min_scale`` (default ``0.20``).
+    """
+    m = len(reward_groups)
+    if m >= 3:
+        eff_max_frac = min(max_ess_fraction, 2.0 / m)
+        return calibrate_reward_temperature(
+            reward_groups,
+            base_temperature,
+            min_scale=min_scale,
+            max_scale=max_scale,
+            min_ess=1.35,
+            max_ess_fraction=max(eff_max_frac, 1.45 / m),
+        )
+    if m == 2:
+        return calibrate_reward_temperature(
+            reward_groups,
+            base_temperature,
+            min_scale=min_scale,
+            max_scale=max_scale,
+            min_ess=1.15,
+            max_ess_fraction=0.72,
+        )
+    return base_temperature
+
+
 __all__ = [
     "CandidateSummary",
     "ConditionalCandidate",
@@ -249,8 +315,10 @@ __all__ = [
     "ConditionalISStep",
     "RolloutEvaluation",
     "RolloutSummary",
+    "calibrate_pool_temperature",
     "calibrate_reward_temperature",
     "resample_particles",
+    "select_categorical_cis",
     "select_metropolized",
     "weigh",
 ]

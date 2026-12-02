@@ -1,28 +1,35 @@
-"""Converged multi-stage Block-SMC Conditional IS parameterized by ``(M, K, S)``.
+"""Left-shifted Exact-Rollout Conditional IS parameterized by ``(M, K, S)``.
 
 Candidate 0 reuses the retained complete sequence and reward without rescoring.
-External inputs fix only candidate width ``M``, Stage-0 lookahead ``K``, and
-maximum stage count ``S``; internal scheduling handles:
-- Stage-0 hardware-page-aligned probing with ``B_0 // 2`` pilot escalation;
-- observed-length-adaptive geometric checkpoints snapped to hardware KV pages;
-- decaying lookahead ``K_s = max(1, ceil(K / 2^s))`` and dispersion-gated fanout;
-- automatic 2-particle Block-SMC (systematic resampling + exact parent-mass
-  conservation) when ``S >= 3`` and ``M >= 4``, degrading seamlessly to single-chain
-  search when ``S <= 2`` or ``M < 4``;
-- block-Metropolized final selection with zero early-selection prefix bias.
+External inputs fix only candidate width ``M``, lookahead count ``K`` (default
+``1``), and maximum stage count ``S``. Internal scheduling provides:
+- pure parallel Stage-0 full-trajectory rollouts (zero serial pilot delay, zero
+  artificial length-window discarding, zero heuristic straggler killing);
+- reward-agnostic clean-termination priority (preferring natural ``stop``/``eos``
+  completions over context-truncated ``length`` or backend-guarded ``loop``
+  trajectories when available);
+- scale-safe permutation-invariant Categorical IS selection with calibrated ESS
+  across ``M >= 2``;
+- observed-length-adaptive single-chain progressive suffix refinement with
+  stage-scaled length gating and geometric fresh-suffix decay.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from math import ceil, exp, fsum, isfinite
 from statistics import median
 
+from inference_scaling.arllm.algorithms.candidates import (
+    eligible_candidate_indices,
+    evaluate_candidates,
+    sample_parallel,
+)
 from inference_scaling.arllm.algorithms.config import ConditionalISConfig
 from inference_scaling.arllm.config import SamplingConfig
-from inference_scaling.arllm.types import AutoregressiveBackend, TokenSequence
+from inference_scaling.arllm.types import AutoregressiveBackend, GenerationRequest, TokenSequence
 from inference_scaling.shared.rng import SeedStream
 from inference_scaling.shared.sampling.conditional_is import (
     CandidateSummary,
@@ -30,8 +37,8 @@ from inference_scaling.shared.sampling.conditional_is import (
     ConditionalISStep,
     RolloutEvaluation,
     RolloutSummary,
-    resample_particles,
-    select_metropolized,
+    calibrate_pool_temperature,
+    select_categorical_cis,
     weigh,
 )
 from inference_scaling.shared.types import TokenBatchReward
@@ -44,6 +51,7 @@ class RetainedSequence:
     token_ids: TokenSequence = ()
     reward: float = 0.0
     fixed: int = 0
+    finish_reason: str = "stop"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -75,8 +83,6 @@ class ConditionalISAdapter:
         is_final: bool = False,
     ) -> tuple[ConditionalISStep, RetainedSequence]:
         """Run one single-chain IS stage and return ``(step_record, next_state)``."""
-        from inference_scaling.arllm.algorithms.candidates import evaluate_candidates
-
         if self.is_terminal(state):
             raise ValueError("cannot advance a terminal generation state")
         m = self.config.candidate_count if candidate_count is None else candidate_count
@@ -86,7 +92,7 @@ class ConditionalISAdapter:
             self.config.stage0_block_size if block_width is None else block_width,
             rem,
         )
-        candidates, forward_slots, sources, evaluations, pilot_exit = evaluate_candidates(
+        candidates, forward_slots, sources, evaluations, eligible = evaluate_candidates(
             self,
             state,
             step_index,
@@ -97,13 +103,11 @@ class ConditionalISAdapter:
             is_final=is_final,
         )
         carried = bool(state.token_ids)
-        if pilot_exit:
-            selected, kept = 0, 0
-        else:
-            selected, kept = select_metropolized(candidates, seeds, "conditional_is", step_index, group_blocks=True)
+        selected, kept = select_categorical_cis(
+            candidates, seeds, "conditional_is", step_index, eligible_indices=eligible,
+        )
         candidate = candidates[selected]
         completion = candidate.rollouts[kept]
-        plan_m = len(candidates) if pilot_exit else m
         record = ConditionalISStep(
             state.fixed,
             candidates,
@@ -112,15 +116,54 @@ class ConditionalISAdapter:
             carried,
             evaluations,
             forward_slots,
-            (width, plan_m, k_plan),
+            (width, m, k_plan),
             sources,
         )
         fixed = state.token_ids[:state.fixed] + candidate.token_ids
-        updated = RetainedSequence(fixed + completion.token_ids, completion.reward, len(fixed))
+        full_tokens = fixed + completion.token_ids
+        eos_id = self.sampling.eos_token_id
+        finish_reason = (
+            "eos" if (full_tokens and eos_id is not None and full_tokens[-1] == eos_id)
+            else "length" if len(full_tokens) >= self.config.total_length
+            else "stop"
+        )
+        updated = RetainedSequence(full_tokens, completion.reward, len(fixed), finish_reason)
         retain = getattr(self.backend, "retain_statistics", None)
         if retain is not None:
             retain(self.prompt, updated.token_ids)
         return record, updated
+
+
+def _align_up(value: int, quantum: int) -> int:
+    if quantum <= 1:
+        return max(1, value)
+    return max(quantum, ((value + quantum - 1) // quantum) * quantum)
+
+
+def _pool_stats(
+    seqs: Sequence[TokenSequence],
+    log_weights: Sequence[float],
+    reasons: Sequence[str],
+    fixed_len: int,
+) -> tuple[float | None, int | None]:
+    """Return ``(dispersion, median_remaining_len)`` over the eligible candidate pool."""
+    pool_idx = eligible_candidate_indices(reasons)
+    rems = [len(seqs[i]) - fixed_len for i in pool_idx if len(seqs[i]) > fixed_len]
+    if not rems:
+        rems = [len(seq) - fixed_len for seq in seqs if len(seq) > fixed_len]
+    med_rem = int(round(median(rems))) if rems else None
+    if len(pool_idx) < 2:
+        return None, med_rem
+    lws = [log_weights[i] for i in pool_idx]
+    peak = max(lws)
+    if not isfinite(peak):
+        return None, med_rem
+    ws = [exp(val - peak) for val in lws]
+    mean_w = fsum(ws) / len(ws)
+    sec_w = fsum(w * w for w in ws) / len(ws)
+    if sec_w <= 0.0:
+        return 0.0, med_rem
+    return max(0.0, min(1.0, 1.0 - (mean_w * mean_w) / sec_w)), med_rem
 
 
 def _unused_observations(
@@ -129,11 +172,7 @@ def _unused_observations(
     *,
     exclude_indices: set[int] | None = None,
 ) -> tuple[float | None, int | None]:
-    """Return ``(dispersion, median_unused_remaining_len)`` from unused candidate groups.
-
-    Reading only unused groups keeps stage-width adaptation and fanout strictly
-    conditionally independent of the chosen trajectory's remaining suffix.
-    """
+    """Return ``(dispersion, median_unused_remaining_len)`` from unused candidate groups."""
     excluded = {record.selected_index} if exclude_indices is None else exclude_indices
     unused_weights: list[list[float]] = []
     unused_rems: list[int] = []
@@ -164,12 +203,7 @@ def _unused_observations(
 
 
 def _snap_block_width(raw_block: int, target_rem: int, quantum: int, rem_total: int) -> tuple[int, bool]:
-    """Snap an intermediate geometric block width to the hardware KV-page granularity.
-
-    Returns ``(block_width, should_seal)``. When the remaining chain is already
-    within one hardware page quantum (for real horizons ``quantum >= 64``), seals
-    directly to avoid wasteful micro-stages.
-    """
+    """Snap an intermediate geometric block width to hardware KV-page granularity."""
     if quantum < 64:
         clamped = max(1, min(raw_block, rem_total))
         return clamped, clamped >= rem_total
@@ -210,7 +244,6 @@ def _next_stage_plan(
         next_block, is_final = _snap_block_width(raw_block, target_rem, config.stage0_block_size, rem_total)
 
     disp = 0.5 if dispersion is None else dispersion
-    # Early-stop refinement when unused candidates are tightly clustered and no long tail remains.
     if dispersion is not None and dispersion < 0.12 and (is_final or rem_retained <= next_block):
         return None
 
@@ -222,18 +255,7 @@ def _next_stage_plan(
     return next_block, fresh, next_k, is_final
 
 
-def _common_prefix(sequences: list[TokenSequence]) -> TokenSequence:
-    if not sequences:
-        return ()
-    limit = min(len(seq) for seq in sequences)
-    end = 0
-    first = sequences[0]
-    while end < limit and all(seq[end] == first[end] for seq in sequences[1:]):
-        end += 1
-    return first[:end]
-
-
-def _run_particle_smc(
+def _run_exact_rollout_cis(
     adapter: ConditionalISAdapter,
     config: ConditionalISConfig,
     seeds: SeedStream,
@@ -241,192 +263,218 @@ def _run_particle_smc(
     deadline: float | None = None,
     on_commit: Callable[[TokenSequence], None] | None = None,
 ) -> ConditionalISResult:
-    """Multi-particle Block-SMC execution for ``config.beam_particles > 1``."""
-    from inference_scaling.arllm.algorithms.candidates import evaluate_candidates, evaluate_particle_pool
+    """Left-shifted Exact-Rollout Conditional IS for ``config.rollout_count == 1``.
 
-    p_count = config.beam_particles
-    stage0_width = config.stage0_block_size
+    Stage 0 samples ``M`` full trajectories in parallel and selects a winner via
+    clean-termination-prioritized, ESS-calibrated exact Categorical IS. When
+    ``stages >= 2`` and the selected trajectory exceeds the stage-scaled
+    remaining-length gate with non-trivial reward dispersion, subsequent stages
+    commit an observed-length-adaptive geometric prefix and branch decaying
+    fresh suffix rollouts in parallel while reusing the retained trajectory at
+    zero extra compute.
+    """
+    backend = adapter.backend
+    prompt = adapter.prompt
+    policy = adapter.sampling
+    m = config.candidate_count
+    stages = config.stages
+    tau = config.reward_temperature
+    total_len = config.total_length
+    eos_id = policy.eos_token_id
+    retain = getattr(backend, "retain_statistics", None)
+
     steps: list[ConditionalISStep] = []
+    total_slots = 0
+    slots_measured = True
+    stopped_by_deadline = False
     published_len = 0
 
-    candidates, forward_slots, sources, evaluations, pilot_exit = evaluate_candidates(
-        adapter,
-        adapter.initial_state,
-        0,
-        seeds,
-        block_width=stage0_width,
-        candidate_count=config.candidate_count,
-        rollout_count=config.rollout_count,
-        is_final=config.stages == 1 or stage0_width >= config.total_length,
-    )
-    if pilot_exit or config.stages == 1 or stage0_width >= config.total_length:
-        sel_idx, sel_k = (0, 0) if pilot_exit else select_metropolized(
-            candidates, seeds, "conditional_is", 0, group_blocks=True,
+    def _select_pool(
+        seqs: list[TokenSequence],
+        rews: list[float],
+        reasons: list[str],
+        fixed_len: int,
+        step_idx: int,
+    ) -> tuple[int, list[float], tuple, list[int]]:
+        eligible = eligible_candidate_indices(reasons)
+        tau_eff = (
+            calibrate_pool_temperature([[rews[i]] for i in eligible], tau)
+            if len(eligible) >= 2
+            else tau
         )
-        chosen_cand = candidates[sel_idx]
-        chosen_roll = chosen_cand.rollouts[sel_k]
-        tokens = chosen_cand.token_ids + chosen_roll.token_ids
-        step0 = ConditionalISStep(
-            0,
-            candidates,
-            sel_idx,
-            sel_k,
-            False,
-            evaluations,
-            forward_slots,
-            (stage0_width, len(candidates) if pilot_exit else config.candidate_count, config.rollout_count),
-            sources,
+        lws = [r / tau_eff for r in rews]
+        cands = weigh(
+            [seq[fixed_len:] for seq in seqs],
+            [[RolloutEvaluation((), rews[i], lws[i])] for i in range(len(seqs))],
         )
-        steps.append(step0.compact())
-        if on_commit is not None and tokens:
-            on_commit(tokens)
-        reason = (
-            "eos" if tokens[-1] == adapter.sampling.eos_token_id
-            else "length" if len(tokens) >= config.total_length else "stop"
+        win_idx, _ = select_categorical_cis(
+            cands, seeds, "conditional_is", step_idx, eligible_indices=eligible,
         )
-        return ConditionalISResult(adapter.prompt, tokens, tuple(steps), forward_slots, reason)
+        return win_idx, lws, cands, eligible
 
-    picked = resample_particles(candidates, p_count, seeds, "conditional_is", 0)
-    particles: list[RetainedSequence] = []
-    for c_idx, r_idx in picked:
-        cand = candidates[c_idx]
-        roll = cand.rollouts[r_idx]
-        seq = cand.token_ids + roll.token_ids
-        particles.append(RetainedSequence(seq, roll.reward, len(cand.token_ids)))
+    # --- Stage 0: Pure parallel full-trajectory rollouts ---
+    reqs0 = [
+        GenerationRequest(
+            prompt,
+            total_len,
+            policy,
+            seeds.derive("conditional_is", 0, "candidate", i),
+            f"conditional-is:step:0:candidate:{i}",
+            intermediate_events=False,
+            phase="rollout",
+        )
+        for i in range(m)
+    ]
+    samples0 = sample_parallel(backend, reqs0, phase="rollout")
+    if len(samples0) != m:
+        raise RuntimeError("backend returned an invalid sample count")
+    seqs0: list[TokenSequence] = []
+    reasons0: list[str] = []
+    stage0_slots = 0
+    for smp in samples0:
+        if not smp.token_ids:
+            raise RuntimeError("generation produced an empty sequence")
+        if len(smp.token_ids) > total_len:
+            raise RuntimeError("generation exceeded its length limit")
+        seqs0.append(tuple(smp.token_ids))
+        reasons0.append(str(smp.finish_reason))
+        if smp.forward_token_slots is None:
+            slots_measured = False
+        else:
+            stage0_slots += smp.forward_token_slots
+    if slots_measured:
+        total_slots += stage0_slots
 
-    rep_pos = max(range(len(picked)), key=lambda i: candidates[picked[i][0]].rollouts[picked[i][1]].log_weight)
-    rep_c, rep_r = picked[rep_pos]
-    step0 = ConditionalISStep(
-        0,
-        candidates,
-        rep_c,
-        rep_r,
-        False,
-        evaluations,
-        forward_slots,
-        (stage0_width, config.candidate_count, config.rollout_count),
-        sources,
-    )
-    min_fixed0 = min(p.fixed for p in particles)
-    dispersion, observed_rem = _unused_observations(
-        step0, min_fixed0, exclude_indices={c_idx for c_idx, _ in picked},
-    )
-    steps.append(step0.compact())
+    rews0 = [float(val) for val in adapter.reward(prompt, seqs0)]
+    if len(rews0) != m or any(not isfinite(val) for val in rews0):
+        raise ValueError("reward must return one finite value per completion")
 
-    retain = getattr(adapter.backend, "retain_statistics", None)
-    if retain is not None:
-        retain(adapter.prompt, particles[0].token_ids, *(p.token_ids for p in particles[1:]))
-    if on_commit is not None:
-        common = _common_prefix([p.token_ids[:p.fixed] for p in particles])
-        if len(common) > published_len:
-            published_len = len(common)
-            on_commit(common)
+    win0, lws0, cands0, eligible0 = _select_pool(seqs0, rews0, reasons0, 0, 0)
+    sources0 = tuple(eligible0) if len(eligible0) < m else None
+    steps.append(ConditionalISStep(
+        0, cands0, win0, 0, False, m, stage0_slots if slots_measured else None,
+        (total_len, m, 1), sources0,
+    ).compact())
+    retained = RetainedSequence(seqs0[win0], rews0[win0], 0, reasons0[win0])
+    if retain is not None and retained.token_ids:
+        retain(prompt, retained.token_ids)
 
-    stopped_by_deadline = False
-    while any(p.fixed < len(p.token_ids) for p in particles):
+    disp, med_rem = _pool_stats(seqs0, lws0, reasons0, 0)
+
+    # --- Progressive single-chain suffix refinement stages s = 1 .. stages - 1 ---
+    for s in range(1, stages):
         if deadline is not None and time.monotonic() >= deadline:
             stopped_by_deadline = True
             break
-        next_step = len(steps)
-        min_fixed = min(p.fixed for p in particles)
-        max_len = max(len(p.token_ids) for p in particles)
-        plan = _next_stage_plan(
-            config,
-            next_step=next_step,
-            fixed_len=min_fixed,
-            retained_len=max_len,
-            dispersion=dispersion,
-            observed_rem=observed_rem,
-        )
-        if plan is None:
-            break
-        next_block, fresh, next_k, is_final = plan
-        total_cands = max(p_count, p_count + fresh)
-        joint_cands, origins, stage_slots, stage_evals = evaluate_particle_pool(
-            adapter,
-            particles,
-            next_step,
-            seeds,
-            block_width=next_block,
-            total_candidates=total_cands,
-            rollout_count=next_k,
-            is_final=is_final,
-        )
-
-        all_after_terminal = is_final or all(
-            not roll.token_ids for cand in joint_cands for roll in cand.rollouts
-        )
-        if is_final or all_after_terminal:
-            win_c, win_r = select_metropolized(
-                joint_cands, seeds, "conditional_is", next_step, group_blocks=True,
-            )
-            win_cand = joint_cands[win_c]
-            win_roll = win_cand.rollouts[win_r]
-            win_tokens = origins[win_c][1] + win_cand.token_ids + win_roll.token_ids
-            particles = [RetainedSequence(win_tokens, win_roll.reward, len(win_tokens))]
-            stage_record = ConditionalISStep(
-                min_fixed, joint_cands, win_c, win_r, True, stage_evals, stage_slots,
-                (next_block, len(joint_cands), next_k), None,
-            )
-            steps.append(stage_record.compact())
-            if retain is not None:
-                retain(adapter.prompt, win_tokens)
+        rem_retained = len(retained.token_ids) - retained.fixed
+        if rem_retained <= 0:
             break
 
-        picked = resample_particles(joint_cands, p_count, seeds, "conditional_is", next_step)
-        next_particles: list[RetainedSequence] = []
-        for c_idx, r_idx in picked:
-            cand = joint_cands[c_idx]
-            roll = cand.rollouts[r_idx]
-            fixed_seq = origins[c_idx][1] + cand.token_ids
-            next_particles.append(RetainedSequence(fixed_seq + roll.token_ids, roll.reward, len(fixed_seq)))
-        particles = next_particles
+        if total_len >= 2048:
+            stage_min_rem = 1024 * (2 ** (s - 1))
+            quantum = 16
+            min_tail = 64
+        else:
+            stage_min_rem = max(2, config.stage0_block_size)
+            quantum = 16 if total_len >= 64 else 1
+            min_tail = min(16, max(1, rem_retained // 4)) if total_len >= 64 else 1
 
-        rep_pos = max(range(len(picked)), key=lambda i: joint_cands[picked[i][0]].rollouts[picked[i][1]].log_weight)
-        rep_c, rep_r = picked[rep_pos]
-        stage_record = ConditionalISStep(
-            min_fixed, joint_cands, rep_c, rep_r, True, stage_evals, stage_slots,
-            (next_block, len(joint_cands), next_k), None,
-        )
-        next_min_fixed = min(p.fixed for p in particles)
-        dispersion, observed_rem = _unused_observations(
-            stage_record, next_min_fixed, exclude_indices={c_idx for c_idx, _ in picked},
-        )
-        steps.append(stage_record.compact())
+        if rem_retained < stage_min_rem:
+            break
+        if disp is not None and disp < 0.12:
+            break
 
-        if retain is not None:
-            retain(adapter.prompt, particles[0].token_ids, *(p.token_ids for p in particles[1:]))
-        if on_commit is not None:
-            common = _common_prefix([p.token_ids[:p.fixed] for p in particles])
-            if len(common) > published_len:
-                published_len = len(common)
-                on_commit(common)
+        rem_stages = stages - s
+        target_rem = med_rem if (med_rem is not None and med_rem >= stage_min_rem) else rem_retained
+        raw_commit = max(quantum, int(round(target_rem / (2 ** rem_stages))))
+        commit_w = _align_up(raw_commit, quantum)
+        if commit_w >= rem_retained - min_tail:
+            commit_w = _align_up(max(quantum, rem_retained // 2), quantum)
+        if commit_w < quantum or commit_w >= rem_retained:
+            break
 
-    if len(particles) == 1:
-        winner = particles[0]
-    else:
-        final_cands = weigh(
-            [p.token_ids for p in particles],
-            [[RolloutEvaluation((), p.reward, p.reward / config.reward_temperature)] for p in particles],
-        )
-        win_idx, _ = select_metropolized(
-            final_cands, seeds, "conditional_is", len(steps), "particle_final", group_blocks=True,
-        )
-        winner = particles[win_idx]
-        if retain is not None:
-            retain(adapter.prompt, winner.token_ids)
+        new_fixed = min(len(retained.token_ids), retained.fixed + commit_w)
+        if new_fixed >= len(retained.token_ids) or new_fixed >= total_len:
+            break
+        retained = replace(retained, fixed=new_fixed)
+        if on_commit is not None and new_fixed > published_len:
+            published_len = new_fixed
+            on_commit(retained.token_ids[:new_fixed])
 
-    if on_commit is not None and len(winner.token_ids) > published_len:
-        on_commit(winner.token_ids)
-    total_slots = None if any(s.forward_token_slots is None for s in steps) else sum(
-        s.forward_token_slots or 0 for s in steps
-    )
+        eff_disp = 0.5 if disp is None else disp
+        max_fresh = min(max(1, m - 1), max(1, m // 2))
+        if s >= 2:
+            max_fresh = max(1, ceil(max_fresh / (2 ** (s - 1))))
+        if config.final_pool_limit is not None:
+            max_fresh = min(max_fresh, config.final_pool_limit)
+        fresh_total = min(max_fresh, max(1, ceil(max_fresh * eff_disp)))
+
+        fixed_prefix = retained.token_ids[:new_fixed]
+        rem_budget = total_len - new_fixed
+        reqs_s = [
+            GenerationRequest(
+                prompt + fixed_prefix,
+                rem_budget,
+                policy,
+                seeds.derive("conditional_is", s, "candidate", 1 + f_i),
+                f"conditional-is:step:{s}:candidate:{1 + f_i}",
+                intermediate_events=False,
+                phase="rollout",
+            )
+            for f_i in range(fresh_total)
+        ]
+        samples_s = sample_parallel(backend, reqs_s, phase="rollout")
+        if len(samples_s) != fresh_total:
+            raise RuntimeError("backend returned an invalid sample count")
+        stage_slots = 0
+        stage_measured = True
+        fresh_seqs: list[TokenSequence] = []
+        fresh_reasons: list[str] = []
+        for smp in samples_s:
+            if not smp.token_ids:
+                raise RuntimeError("generation produced an empty sequence")
+            if len(smp.token_ids) > rem_budget:
+                raise RuntimeError("generation exceeded its length limit")
+            fresh_seqs.append(fixed_prefix + tuple(smp.token_ids))
+            fresh_reasons.append(str(smp.finish_reason))
+            if smp.forward_token_slots is None:
+                stage_measured = False
+                slots_measured = False
+            else:
+                stage_slots += smp.forward_token_slots
+        if stage_measured:
+            total_slots += stage_slots
+
+        fresh_rews = [float(val) for val in adapter.reward(prompt, fresh_seqs)]
+        if len(fresh_rews) != fresh_total or any(not isfinite(val) for val in fresh_rews):
+            raise ValueError("reward must return one finite value per completion")
+
+        joint_seqs = [retained.token_ids, *fresh_seqs]
+        joint_rews = [retained.reward, *fresh_rews]
+        joint_reasons = [retained.finish_reason, *fresh_reasons]
+        win_s, lws_s, cands_s, eligible_s = _select_pool(joint_seqs, joint_rews, joint_reasons, new_fixed, s)
+        sources_s = tuple(eligible_s) if len(eligible_s) < len(joint_seqs) else None
+        steps.append(ConditionalISStep(
+            new_fixed, cands_s, win_s, 0, True, fresh_total,
+            stage_slots if stage_measured else None,
+            (commit_w, len(joint_seqs), 1), sources_s,
+        ).compact())
+        retained = RetainedSequence(joint_seqs[win_s], joint_rews[win_s], new_fixed, joint_reasons[win_s])
+        if retain is not None and retained.token_ids:
+            retain(prompt, retained.token_ids)
+        disp, med_rem = _pool_stats(joint_seqs, lws_s, joint_reasons, new_fixed)
+
+    win_tokens = retained.token_ids
+    if on_commit is not None and len(win_tokens) > published_len:
+        on_commit(win_tokens)
     reason = (
         "deadline" if stopped_by_deadline
-        else "eos" if winner.token_ids[-1] == adapter.sampling.eos_token_id
-        else "length" if len(winner.token_ids) >= config.total_length else "stop"
+        else "loop" if retained.finish_reason == "loop"
+        else "eos" if (win_tokens and eos_id is not None and win_tokens[-1] == eos_id)
+        else "length" if len(win_tokens) >= total_len
+        else "stop"
     )
-    return ConditionalISResult(adapter.prompt, winner.token_ids, tuple(steps), total_slots, reason)
+    return ConditionalISResult(prompt, win_tokens, tuple(steps), (total_slots if slots_measured else None), reason)
 
 
 def run_conditional_is(
@@ -441,7 +489,7 @@ def run_conditional_is(
     prefix_reward: Callable[[TokenSequence, TokenSequence], float | None] | None = None,
     on_commit: Callable[[TokenSequence], None] | None = None,
 ) -> ConditionalISResult:
-    """Run converged multi-stage Block-SMC Conditional IS and return the chosen sequence.
+    """Run Left-shifted Exact-Rollout Conditional IS and return the chosen sequence.
 
     Reports only irrevocable committed prefixes to ``on_commit``. Deadlines are
     checked strictly between stages, never mid-tree.
@@ -454,8 +502,8 @@ def run_conditional_is(
         reward=reward,
         prefix_reward=prefix_reward,
     )
-    if config.beam_particles > 1:
-        return _run_particle_smc(adapter, config, seeds, deadline=deadline, on_commit=on_commit)
+    if config.rollout_count == 1:
+        return _run_exact_rollout_cis(adapter, config, seeds, deadline=deadline, on_commit=on_commit)
 
     state = adapter.initial_state
     steps: list[ConditionalISStep] = []
@@ -516,8 +564,10 @@ def run_conditional_is(
     )
     reason = (
         "deadline" if stopped_by_deadline or not adapter.is_terminal(state)
-        else "eos" if state.token_ids[-1] == adapter.sampling.eos_token_id
-        else "length" if len(state.token_ids) >= config.total_length else "stop"
+        else "loop" if state.finish_reason == "loop"
+        else "eos" if (state.token_ids and adapter.sampling.eos_token_id is not None and state.token_ids[-1] == adapter.sampling.eos_token_id)
+        else "length" if len(state.token_ids) >= config.total_length
+        else "stop"
     )
     return ConditionalISResult(adapter.prompt, state.token_ids, tuple(steps), forward_slots, reason)
 

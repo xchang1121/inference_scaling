@@ -418,7 +418,7 @@ class ARFamily:
         trace["beam_particles"] = config.beam_particles
         trace["stage0_block_size"] = config.stage0_block_size
         trace["final_pool_limit"] = config.final_pool_limit
-        trace["selection"] = "block_metropolized"
+        trace["selection"] = "categorical_cis"
         return result.token_ids, trace, _kept_reward(result.steps[-1])
 
 

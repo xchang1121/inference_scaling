@@ -67,22 +67,25 @@ class MHConfig:
 
 @dataclass(frozen=True, slots=True)
 class ConditionalISConfig:
-    """Converged multi-stage Block-SMC Conditional IS parameterized by ``(M, K, S)``.
+    """Left-shifted Exact-Rollout Conditional IS parameterized by ``(M, K, S)``.
 
     External dimensions:
-    - ``candidate_count`` (M): candidate width per stage.
-    - ``rollout_count`` (K): Stage-0 lookahead depth (decays geometrically across stages).
-    - ``stages`` (S): maximum number of progressive refinement stages.
+    - ``candidate_count`` (M): parallel Stage-0 candidate width.
+    - ``rollout_count`` (K): lookahead rollouts per prefix (default ``1`` for
+      exact parallel full-trajectory rollouts; ``K >= 2`` enables decaying
+      selective lookahead).
+    - ``stages`` (S): maximum number of progressive suffix refinement stages.
 
     Internal scheduling automatically binds:
-    - hardware KV-page-aligned Stage-0 checkpoint ``stage0_block_size`` (derived from
-      ``base_block_size`` or horizon), with pilot escalation at ``stage0_block_size // 2``;
-    - observed-length-adaptive geometric checkpoints for intermediate stages;
-    - automatic multi-particle Block-SMC (``beam_particles = 2`` when ``S >= 3`` and
-      ``M >= 4``, otherwise ``1``) with systematic resampling and exact parent-mass
-      conservation;
-    - selective K-lookahead, stagnation-only straggler pruning, ESS-bounded reward
-      temperature calibration, and ``block_metropolized`` selection.
+    - pure parallel Stage-0 rollouts with zero artificial length-window
+      discarding or heuristic straggler pruning (degenerate verbatim repetition
+      loops are guarded cleanly at the backend level);
+    - clean-termination priority (preferring natural ``stop``/``eos`` completions
+      over context-truncated ``length`` or ``loop`` trajectories when available);
+    - scale-safe permutation-invariant Categorical IS selection with calibrated
+      ESS across ``M >= 2``;
+    - observed-length-adaptive single-chain progressive suffix refinement with
+      stage-scaled length gating and geometric fresh-suffix decay.
     """
 
     candidate_count: int
@@ -116,8 +119,8 @@ class ConditionalISConfig:
 
     @property
     def beam_particles(self) -> int:
-        """Active particle count: 2-particle Block-SMC when S >= 3 and M >= 4, else 1."""
-        return 2 if self.stages >= 3 and self.candidate_count >= 4 else 1
+        """Active chain count: single-chain progressive suffix refinement."""
+        return 1
 
 
 __all__ = ["ConditionalISConfig", "MHConfig"]

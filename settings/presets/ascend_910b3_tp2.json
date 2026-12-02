@@ -176,9 +176,9 @@
         "early_rejection": false
       },
       "is": {
-        "candidate_count": 8,
-        "rollout_count": 2,
-        "stages": 4
+        "candidate_count": 4,
+        "rollout_count": 1,
+        "stages": 2
       }
     }
   },
