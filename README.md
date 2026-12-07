@@ -40,6 +40,20 @@ INFERENCE_SCALING_SETTINGS=settings/presets/cuda_gpu_bf16.json python -m inferen
 
 - **默认配置**：[`settings/inference.json`](settings/inference.json) 与 5 套硬件预设（`settings/presets/`：CUDA BF16 / FP8 / 24G mxfp4、Ascend TP2、OpenAI Remote）统一默认 **`W=4, S=2`**（`candidate_count=4, rollout_count=1, stages=2`；可按次覆盖为轻量 `W=2, S=4` 或重型 `W=8, S=4`）、采样 `T=0.7, top_p=0.95, top_k=20`、原生无截断上下文（`max_new_tokens=null`）与零前向标量统计（`scalar_self_certainty=true`）。
 - **奖励选型**：当前默认文件及 BF16/FP8/昇腾/远程预设为 `consilience`，24G 预设为 `self_certainty`；实测建议短中答与非思考/低中思考用 `--reward self_certainty`，32K 纯长 CoT 用 `--reward consilience`。
+
+### IS 可配置参数（`ar.algorithms.is`）
+
+| 参数 | 必填/可选 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `candidate_count` | 必填 | 正整数 | `4` | Stage 0 并行候选宽度（$`W`$ / $`M`$） |
+| `rollout_count` | 必填 | 正整数 | `1` | 每前缀前瞻推演数（`1` 为 Exact-Rollout CIS；`>= 2` 启用衰减选择性前瞻） |
+| `stages` | 必填 | 正整数 | `2` | 最大渐进后缀重采样阶段数（`1` 为纯并行单阶段） |
+| `straggler_quorum` | 可选 | `(0, 1]` 或 `null` | `0.75` | 流式长尾软封顶的干净完成法定人数比例，`q = max(2, floor(pool * quorum))`；设 `null` 或 `1.0` 关闭 |
+| `straggler_grace` | 可选 | `>= 1.0` | `1.15` | 相对第 `q` 条干净完成长度的宽限倍率，宽限窗内保留、超限极端长尾经原生 `session.stop` 中止 |
+| `straggler_min_tokens` | 可选 | 正整数 | `256` | 软封顶最低生效长度下限（短答不触发） |
+| `escalation_min_dispersion` | 可选 | `[0.0, 1.0]` | `0.25` | 进入 Stage $`s \ge 1`$ 所需的最小未校准归一化离散度 $`d_{\mathrm{raw}}=(1-\mathrm{ESS}(\tau)/n)/(1-1/n)`$；设 `0.0` 关闭离散度早退 |
+
+- **按请求覆盖与联动项**：HTTP 接口支持在请求体 `scaling` 中按次覆盖 `candidate_count` / `rollout_count` / `stages`，`serve.max_seconds` 控制阶段间超时；奖励与温度在 `run.reward` 与 `rewards.{self_certainty,consilience,verifier}` 配置，采样/思考/流式调度在 `ar.sampling`、`ar.thinking`、`ar.output.{sampling_scope,finish_sampling}` 与 `ar.engine.rollout_scheduler` 配置。
 - 其余算法（`sample / greedy / beam / best_of_n / mh / mh_power`）、完整预设字段及 `scripts/benchmark_is_gpu.py`（`--study latency|rewards`）见 [配置说明](docs/SETTINGS.md) 与 [HTTP 服务文档](src/inference_scaling/serve/README.md)。
 
 ## 实验结果概览
