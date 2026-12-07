@@ -88,5 +88,4 @@ CPU 精确耦合验证的是相同底层采样律，真实设备的不同批形�
 
 ## 验证
 
-[CPU 报告](../reports/ROLLOUT_SCHEDULING_CPU.md)核对实际算法路径、有限状态转移矩阵与虚拟时延；
-[昇腾报告](../reports/ASCEND_IS_INFRA.md)记录单卡、双卡的真实成本及适用范围。
+早期 CPU 调度验证报告与昇腾单卡/双卡历史成本报告已归档至 `archive/legacy-reports-202611`；最新全量 GPU 扩展实验结果见[全量 GPU 实测报告](../reports/FULL_GPU_SCALING_EXPERIMENTS.md)。

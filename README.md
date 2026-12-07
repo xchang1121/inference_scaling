@@ -1,6 +1,6 @@
 # inference_scaling
 
-自回归语言模型的 training-free 推理扩展。当前主线为 **Qwen3.8-27B、跨 NPU/GPU vLLM 与远程 OpenAI 引擎、思考段自适应条件 IS**。
+自回归语言模型的 training-free 推理扩展。当前主线为 **精确推演条件重要性采样（Exact-Rollout Conditional IS）**，统一支持 NVIDIA CUDA vLLM、昇腾 `vllm-ascend`、Hugging Face Transformers 与远程 OpenAI `/v1/completions` 引擎。
 算法侧（`arllm/pipeline.py`）与服务侧（`serve/reasoner.py`、`serve/server.py`）完全收敛分层；CLI、HTTP 服务和性能评测共用 [`settings/inference.json`](settings/inference.json) 或 `settings/presets/*.json` 硬件预设。
 
 ## 快速开始
@@ -19,14 +19,14 @@ INFERENCE_SCALING_SETTINGS=settings/presets/ascend_910b3_tp2.json python -m infe
 ```
 
 启动前设置权重路径和 `ar.engine.vllm.tensor_parallel_size`（或直接使用 `settings/presets/` 中对应硬件预设）。卡数、上下文与并发需满足设备内存容量，
-部署步骤见[服务文档](src/inference_scaling/serve/README.md)，完整 NPU/GPU 四基准与多维度 Scaling Law 实测见[实测报告](docs/reports/CONVERGED_IS_NPU_GPU_RESULTS.md)（完整历史消融分支保留于 `feat/converged-scaling-serve`）。
+部署步骤见[服务文档](src/inference_scaling/serve/README.md)，完整十组无截断 GPU 推理期扩展实测与 14 组矢量配图见[全量 GPU 实测报告](docs/reports/FULL_GPU_SCALING_EXPERIMENTS.md)（机器可读真值数据见 [`PAPER_DATA_PACKAGE.json`](docs/reports/PAPER_DATA_PACKAGE.json)）。
 
 | 通用默认 | 设置 |
 | --- | --- |
-| 奖励 | BF16 / FP8 / 远程服务默认 `run.reward = "consilience"`（`initial_penalty=1.5, incomplete_penalty=2.0`）；4-bit `mxfp4` 量化预设使用 `self_certainty`（温度归一化全词表 KL 均值 + `incomplete_penalty=1.5`） |
+| 奖励 | BF16 / FP8 / 远程服务默认 `run.reward = "consilience"`（`initial_penalty=1.5, incomplete_penalty=2.0`）；短中答与低/中思考及 4-bit `mxfp4` 预设推荐使用 `self_certainty`（温度归一化全词表 KL 均值 + `incomplete_penalty=1.5`） |
 | 奖励温度 / 评分温度 | `consilience`: `2.0 / 0.7`；`self_certainty`: `0.25 / 0.7`（评分温度与全局采样温度一致） |
-| 外部 IS 规模参数 `(M, K, S)` | `candidate_count = 8`、`rollout_count = 2`、`stages = 4`（可在 HTTP 请求 `scaling` 字段按次覆盖，例如低延迟两阶段传 `{"candidate_count": 4, "stages": 2}`） |
-| 内部自动调度 | 单一收敛多阶段 Block-SMC 实现：硬件 KV 页自动对齐首段检查点（昇腾 `1536` / GPU `1024` / L4 `832`）+ `B_0 // 2` 试探门控 + 实测长度自适应几何阶段切分 + 衰减选择性前瞻 + 全阶段长尾停滞剪枝 + 稀释校准 ESS 温控 + `S>=3, M>=4` 自动 `P=2` 多粒子系统重采样与精确父质量守恒 + `block_metropolized` 选择核 |
+| 外部 IS 规模参数 `(W, S)`（配置字段 `candidate_count / rollout_count / stages`） | 默认生产档 `candidate_count = 4`、`rollout_count = 1`、`stages = 2`（重型冲榜档可按次在 HTTP 请求 `scaling` 字段覆盖为 `{"candidate_count": 8, "stages": 4}`） |
+| 内部自动调度 | 单路完整推演条件重要性采样（Exact-Rollout CIS）：首轮全并行完整推演（零串行试探、零强杀）+ 奖励无关的自然终止优先过滤 + 尺度安全置换不变分类采样（校准 ESS）+ 观测长度自适应多阶段前缀锁定与后缀精炼（KV 页自动对齐：昇腾 `1536` / GPU `1024` / L4 `832`） |
 | 概率统计 | 跨平台预掩码标量统计 `scalar_self_certainty = true`（昇腾与 NVIDIA vLLM 0.25–0.34+ 均无额外评分前向） |
 | 全局采样 | `temperature = 0.7`、`top_p = 0.95`、`top_k = 20`、`token_penalty = null` |
 | 引擎默认 | `gpu_memory_utilization = 0.88`、`stream_interval = 8`、`enforce_eager = false`、`enable_prefix_caching = true`、`max_concurrent_requests = 2` |
@@ -105,16 +105,10 @@ Self-Certainty 直接复用生成时的概率统计。具体实现见[rollout �
 
 ## 质量与性能结果
 
-| 报告 | 主要结果 |
+| 报告 / 数据 | 主要结果 |
 | --- | --- |
-| [收敛版 Adaptive IS 与多阶段 Block-SMC：跨基准帕累托与 NPU/GPU 实测](docs/reports/CONVERGED_IS_NPU_GPU_RESULTS.md) | Wave B1（880 组）锁定 `token_penalty=null, T=0.7, p=0.95, k=20`（89.90% vs 86.15%）；Wave B2 13 臂 × 88 题 Adaptive IS v2 达 **88.02%**；多阶段多维度 Block-SMC 8 臂 × 48 难题中 `M=8, K=2, S=4` (`P=2` + `consilience`) 达 **85.42%（41/48，+2/-0 零退化，LCB 79.2% / MATH 91.7%）**；覆盖昇腾 910B3 与 Blackwell 96GB / A100-40GB / L4 24GB 三档 GPU 及 5 套收敛开箱预设 |
-| [代码评测：正确率、性能与思维链风格](experiments/qwen38-20261106/reports/coding/REPORT.md) | LiveCodeBench 100 题：按块 SC K=2 为 67%，Base 为 63%，配对区间含 0；HumanEval+ 164 题未超过 Base。含十二方法性能表和跨题风格分析 |
-| [100 题选择策略与奖励对照](docs/reports/QWEN38_IS_SELECTION.md) | Base / 快速 Consilience IS / 默认 Self-Certainty IS：92% / 93% / 94%。按块 SC K=2 为 95%，比快速 SC 耗时约多 20%、FLOPs 多 75%；准确率差区间包含 0 |
-| [IS 服务延迟与吞吐](docs/reports/QWEN38_IS_SERVING.md) | 同环境的 TP2/TP4、IS/Base 时延比、思考与内容 TTFT，以及输出吞吐 |
-| [昇腾调度实验](docs/reports/ASCEND_IS_INFRA.md) | 历史调度与探索消融，区分固定工作量加速和减少探索计算 |
-
-[完整分析材料](experiments/qwen38-20261106/README.md)包含代码评测 3168 份输出及判题、数学评测 1200 份输出，
-以及报告、完整思维链、审阅标签、冻结判题输入、配置和分析脚本。普通 Git 归档附逐文件 SHA-256 与离线展开工具。
+| [精确推演条件重要性采样：全量 GPU 推理期扩展实验报告](docs/reports/FULL_GPU_SCALING_EXPERIMENTS.md) | 覆盖 **Exp 1–10 全部无截断实测**（每模型 2,281 题官方五任务全集、5 组对齐 SFT–RL 基准、29,104 条配对样本奖励判别力剖析、超参/温度/长度敏感性、多阶段因果救活与 P95 尾延迟 SLA、以及 4B–35B-MoE 跨尺寸多思考档位前沿实测），含 **14 组无损矢量图表**：`Qwen3-1.7B` 5/5 全面击败 `BoN-8 (Self-Certainty)`（`50.32% → 53.27%`）；`Qwen3-8B MATH-500` 达 **`89.60%`**（零显存、快 43% 反超 `PRM-7B`，`W=2, 4-stg` 以 1/6 词元槽位反超 `BoN-16`）；32K 长思维链 `DS-R1-1.5B` 零验证器 `IS (Consilience)` 达 **`90.80%`** 直接反超 GRPO `DeepScaleR-1.5B`（`90.40%`）并自动压缩思考长度 `-27.3%`；`AIME 24+25 (med8k)` 上 `Qwen3-30B-A3B` 暴涨 **`+18.33 pp`**（`51.67% → 70.00%`，胜 `BoN-8` `+8.33 pp`），`Qwen4-35B-A3B-FP8` 无思考亦拉升 **`+13.33 pp`**（`63.33% → 76.67%`） |
+| [机器可读全量实验数据包](docs/reports/PAPER_DATA_PACKAGE.json) | 收录 Exp 1–10 全部精确指标、难度分层、7 学科、P50/P90/P95 延迟、32K 压缩、精确 McNemar `p` 值、多阶段翻盘案例及跨领域雷达图数据 |
 
 默认配置依据质量与成本对照选定，通用长度预算保持独立。性能入口为
 [`scripts/benchmark_is_gpu.py`](scripts/benchmark_is_gpu.py)，默认比较同题 Base 与配置中的 IS；
@@ -150,13 +144,11 @@ python -m pytest
 
 源码分为 `app/`（入口与记录）、`datasets/`（提示和判分）、`arllm/`（算法与后端）、`shared/`（公共概率核与模型工具）。
 `online-speculation` 已完整移至[独立分支 `codex/online-speculation`](https://github.com/xchang1121/inference_scaling/tree/codex/online-speculation)，保留原项目文件及提交历史。
-日常运行数据保存在 Git 忽略的 `results/` 中，已归档分析材料位于 `experiments/`。
+日常运行数据保存在 Git 忽略的 `results/` 中，全量实测报告与数据位于 `docs/reports/`。
 
 <a id="历史实现"></a>
 <a id="历史结果"></a>
 ## 历史实现与结果
 
-dLLM、训练及旧 IS 组合保存在[归档分支](https://github.com/xchang1121/inference_scaling/tree/archive/legacy-dllm-training-is)。
-历史报告保留原配置与图片：[GSM8K 准确率](docs/reports/GSM8K_3090_ALIGNED_RESULTS.md)、
-[Qwen3 思考模式](docs/reports/QWEN3_MATH500_REASONING.md)、[RTX 3090 执行成本](docs/reports/RTX3090_ROLLOUT_INFRA.md)、
-[加速研究总结](docs/reports/ASCEND_RESEARCH_SUMMARY.md)。
+- dLLM、训练及早期 IS 组合保存在[归档分支 `archive/legacy-dllm-training-is`](https://github.com/xchang1121/inference_scaling/tree/archive/legacy-dllm-training-is)。
+- 2026 年 11 月早期小规模评测报告、昇腾早期工程日志及 `experiments/qwen38-20261106/` 归档材料完整保留于归档分支 `archive/legacy-reports-202611`。

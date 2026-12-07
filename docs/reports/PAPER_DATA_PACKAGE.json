@@ -1,0 +1,6698 @@
+{
+  "metadata": {
+    "repo": "inference_scaling",
+    "commit": "38d04dc",
+    "algorithm": "Exact-Rollout Conditional Importance Sampling (K=1, B=1, parameterized by parallel width W and max refinement stages S)",
+    "context_policy": "Native uncapped context (40,960 for Qwen3/Qwen4, 32,768 for DeepSeek-R1-1.5B, 0% cap on Exp 1-5/7); beam:* capped at 8,192",
+    "hardware": "NVIDIA A100-SXM4-80GB (vLLM 0.34.0), L4-24GB, RTX PRO 6000 Blackwell 96GB G4 (vLLM 0.35.0)",
+    "figures_dir": "docs/assets/full_eval",
+    "figures": [
+      "fig10_efficiency_conciseness_significance",
+      "fig11_radar_multidomain_benchmarks",
+      "fig12_radar_per_model_domains",
+      "fig13_exp10_thinking_and_size_scaling",
+      "fig1_is_scaling_curves",
+      "fig2_exp1_five_bench_overview",
+      "fig3_rl_gap_aligned",
+      "fig4_cost_pareto_overhead",
+      "fig5_param_width_stage_sensitivity",
+      "fig6_temp_length_sensitivity",
+      "fig7a_reward_distributions",
+      "fig7b_reward_ceiling_and_cost",
+      "fig8_adaptive_gating_and_frontier",
+      "fig9_multistage_causal_and_subjects"
+    ]
+  },
+  "phase2_verified_metrics": {
+    "exp1a": {
+      "base": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 84,
+            "acc": 51.21951219512195,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 70075,
+            "mean_slots": 427.2865853658537,
+            "mean_wall": 4.03947987804878,
+            "arm_wall": 0.002,
+            "mean_gen": 256.0670731707317
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 13,
+            "acc": 13.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 104381,
+            "mean_slots": 1043.81,
+            "mean_wall": 14.404668,
+            "arm_wall": 144.394,
+            "mean_gen": 509.48
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 64,
+            "acc": 32.323232323232325,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 354042,
+            "mean_slots": 1788.090909090909,
+            "mean_wall": 54.101732323232326,
+            "arm_wall": 390.045,
+            "mean_gen": 1524.8686868686868
+          },
+          "math500": {
+            "n": 500,
+            "c": 373,
+            "acc": 74.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 485940,
+            "mean_slots": 971.88,
+            "mean_wall": 27.175703000000002,
+            "arm_wall": 509.085,
+            "mean_gen": 874.722
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1061,
+            "acc": 80.43972706595906,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 464935,
+            "mean_slots": 352.49052312357844,
+            "mean_wall": 5.413990371493555,
+            "arm_wall": 228.932,
+            "mean_gen": 251.18271417740712
+          }
+        },
+        "macro": 50.316494316862666,
+        "c": 1595,
+        "n": 2281,
+        "total_slots": 1479373,
+        "total_arm_wall": 1272.458,
+        "cap": 0
+      },
+      "beam:4": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 95,
+            "acc": 57.926829268292686,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 251100,
+            "mean_slots": 1531.0975609756097,
+            "mean_wall": 88.47314573170732,
+            "arm_wall": 486.322,
+            "mean_gen": 211.5548780487805
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 13,
+            "acc": 13.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 358276,
+            "mean_slots": 3582.76,
+            "mean_wall": 135.894949,
+            "arm_wall": 634.024,
+            "mean_gen": 361.36
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 40,
+            "acc": 20.2020202020202,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1428912,
+            "mean_slots": 7216.727272727273,
+            "mean_wall": 624.0900166666667,
+            "arm_wall": 5668.363,
+            "mean_gen": 1540.6363636363637
+          },
+          "math500": {
+            "n": 500,
+            "c": 356,
+            "acc": 71.2,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2326084,
+            "mean_slots": 4652.168,
+            "mean_wall": 431.0456772,
+            "arm_wall": 50.109,
+            "mean_gen": 1065.884
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 969,
+            "acc": 73.4647460197119,
+            "cap": 1,
+            "cap_pct": 0.0758150113722517,
+            "total_slots": 1838360,
+            "mean_slots": 1393.7528430629266,
+            "mean_wall": 125.1055727065959,
+            "arm_wall": 2749.125,
+            "mean_gen": 247.13040181956026
+          }
+        },
+        "macro": 47.15871909800496,
+        "c": 1473,
+        "n": 2281,
+        "total_slots": 6202732,
+        "total_arm_wall": 9587.943000000001,
+        "cap": 1
+      },
+      "mh_power:4.0:256:4": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 87,
+            "acc": 53.048780487804876,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1480446,
+            "mean_slots": 9027.109756097561,
+            "mean_wall": 138.33328414634147,
+            "arm_wall": 2396.051,
+            "mean_gen": 288.5853658536585
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 14,
+            "acc": 14.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 700356,
+            "mean_slots": 7003.56,
+            "mean_wall": 113.46037,
+            "arm_wall": 775.567,
+            "mean_gen": 310.66
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 50,
+            "acc": 25.252525252525253,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 7811063,
+            "mean_slots": 39449.81313131313,
+            "mean_wall": 771.7902863636364,
+            "arm_wall": 6515.36,
+            "mean_gen": 1017.5151515151515
+          },
+          "math500": {
+            "n": 500,
+            "c": 364,
+            "acc": 72.8,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 11028191,
+            "mean_slots": 22056.382,
+            "mean_wall": 404.1829908,
+            "arm_wall": 8025.408,
+            "mean_gen": 667.01
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1061,
+            "acc": 80.43972706595906,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3492109,
+            "mean_slots": 2647.5428354814253,
+            "mean_wall": 33.222026914329035,
+            "arm_wall": 1469.005,
+            "mean_gen": 235.76497346474602
+          }
+        },
+        "macro": 49.10820656125784,
+        "c": 1576,
+        "n": 2281,
+        "total_slots": 24512165,
+        "total_arm_wall": 19181.391,
+        "cap": 0
+      },
+      "bon:8:consilience": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 70,
+            "acc": 42.68292682926829,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 376740,
+            "mean_slots": 2297.1951219512193,
+            "mean_wall": 11.237604268292683,
+            "arm_wall": 0.002,
+            "mean_gen": 251.140243902439
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 14,
+            "acc": 14.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 411103,
+            "mean_slots": 4111.03,
+            "mean_wall": 60.212245,
+            "arm_wall": 307.169,
+            "mean_gen": 727.11
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 63,
+            "acc": 31.818181818181817,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2440411,
+            "mean_slots": 12325.308080808081,
+            "mean_wall": 279.1318570707071,
+            "arm_wall": 2124.829,
+            "mean_gen": 1255.20202020202
+          },
+          "math500": {
+            "n": 500,
+            "c": 375,
+            "acc": 75.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3824779,
+            "mean_slots": 7649.558,
+            "mean_wall": 196.3620184,
+            "arm_wall": 4019.933,
+            "mean_gen": 820.478
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1091,
+            "acc": 82.71417740712661,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3063204,
+            "mean_slots": 2322.3684609552693,
+            "mean_wall": 21.666213495072025,
+            "arm_wall": 905.51,
+            "mean_gen": 250.07354056103108
+          }
+        },
+        "macro": 49.243057210915346,
+        "c": 1613,
+        "n": 2281,
+        "total_slots": 10116237,
+        "total_arm_wall": 7357.443,
+        "cap": 0
+      },
+      "bon:8:self_certainty": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 89,
+            "acc": 54.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 431123,
+            "mean_slots": 2628.798780487805,
+            "mean_wall": 12.826602439024391,
+            "arm_wall": 0.002,
+            "mean_gen": 220.0121951219512
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 14,
+            "acc": 14.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 456500,
+            "mean_slots": 4565.0,
+            "mean_wall": 69.335315,
+            "arm_wall": 338.102,
+            "mean_gen": 318.59
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 68,
+            "acc": 34.343434343434346,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2391562,
+            "mean_slots": 12078.59595959596,
+            "mean_wall": 256.23335252525254,
+            "arm_wall": 1705.929,
+            "mean_gen": 1192.171717171717
+          },
+          "math500": {
+            "n": 500,
+            "c": 380,
+            "acc": 76.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3901243,
+            "mean_slots": 7802.486,
+            "mean_wall": 183.380465,
+            "arm_wall": 4682.549,
+            "mean_gen": 799.738
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1096,
+            "acc": 83.09325246398787,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3059335,
+            "mean_slots": 2319.4351781652767,
+            "mean_wall": 20.961982638362397,
+            "arm_wall": 886.228,
+            "mean_gen": 236.4374526156179
+          }
+        },
+        "macro": 52.34099589806981,
+        "c": 1647,
+        "n": 2281,
+        "total_slots": 10239763,
+        "total_arm_wall": 7612.81,
+        "cap": 0
+      },
+      "is:4:1:2:consilience": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 80,
+            "acc": 48.78048780487805,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 246956,
+            "mean_slots": 1505.8292682926829,
+            "mean_wall": 17.13907682926829,
+            "arm_wall": 1045.423,
+            "mean_gen": 243.0670731707317
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 13,
+            "acc": 13.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 285219,
+            "mean_slots": 2852.19,
+            "mean_wall": 44.037330000000004,
+            "arm_wall": 312.76,
+            "mean_gen": 471.85
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 71,
+            "acc": 35.85858585858586,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1479047,
+            "mean_slots": 7469.934343434344,
+            "mean_wall": 172.09839141414142,
+            "arm_wall": 1167.945,
+            "mean_gen": 1381.1464646464647
+          },
+          "math500": {
+            "n": 500,
+            "c": 382,
+            "acc": 76.4,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2285726,
+            "mean_slots": 4571.452,
+            "mean_wall": 115.14602620000001,
+            "arm_wall": 2559.308,
+            "mean_gen": 864.728
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1087,
+            "acc": 82.4109173616376,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1582348,
+            "mean_slots": 1199.6573161485974,
+            "mean_wall": 11.478468385140257,
+            "arm_wall": 487.35,
+            "mean_gen": 244.4336618650493
+          }
+        },
+        "macro": 51.2899982050203,
+        "c": 1633,
+        "n": 2281,
+        "total_slots": 5879296,
+        "total_arm_wall": 5572.786,
+        "cap": 0
+      },
+      "is:8:1:4:consilience": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 76,
+            "acc": 46.34146341463415,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 398580,
+            "mean_slots": 2430.3658536585367,
+            "mean_wall": 21.43354451219512,
+            "arm_wall": 141.483,
+            "mean_gen": 245.3780487804878
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 13,
+            "acc": 13.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 477573,
+            "mean_slots": 4775.73,
+            "mean_wall": 66.059283,
+            "arm_wall": 434.525,
+            "mean_gen": 425.87
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 56,
+            "acc": 28.282828282828284,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3194568,
+            "mean_slots": 16134.181818181818,
+            "mean_wall": 360.9899565656566,
+            "arm_wall": 2474.67,
+            "mean_gen": 1333.9040404040404
+          },
+          "math500": {
+            "n": 500,
+            "c": 376,
+            "acc": 75.2,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 4755468,
+            "mean_slots": 9510.936,
+            "mean_wall": 272.81712699999997,
+            "arm_wall": 5052.712,
+            "mean_gen": 828.306
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1101,
+            "acc": 83.47232752084913,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3067044,
+            "mean_slots": 2325.279757391964,
+            "mean_wall": 21.798142077331313,
+            "arm_wall": 918.945,
+            "mean_gen": 240.66868840030327
+          }
+        },
+        "macro": 49.259323843662315,
+        "c": 1622,
+        "n": 2281,
+        "total_slots": 11893233,
+        "total_arm_wall": 9022.335000000001,
+        "cap": 0
+      },
+      "is:4:1:2:self_certainty": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 89,
+            "acc": 54.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 246655,
+            "mean_slots": 1503.9939024390244,
+            "mean_wall": 16.774586585365853,
+            "arm_wall": 1040.403,
+            "mean_gen": 234.140243902439
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 12,
+            "acc": 12.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 250003,
+            "mean_slots": 2500.03,
+            "mean_wall": 31.99723,
+            "arm_wall": 225.856,
+            "mean_gen": 351.57
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 71,
+            "acc": 35.85858585858586,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1485735,
+            "mean_slots": 7503.712121212121,
+            "mean_wall": 170.8495904040404,
+            "arm_wall": 1191.074,
+            "mean_gen": 1256.5252525252524
+          },
+          "math500": {
+            "n": 500,
+            "c": 380,
+            "acc": 76.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2238990,
+            "mean_slots": 4477.98,
+            "mean_wall": 104.1497784,
+            "arm_wall": 2814.085,
+            "mean_gen": 766.252
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1092,
+            "acc": 82.78999241849887,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1582162,
+            "mean_slots": 1199.516300227445,
+            "mean_wall": 11.29471925701289,
+            "arm_wall": 475.305,
+            "mean_gen": 241.7581501137225
+          }
+        },
+        "macro": 52.18337419200232,
+        "c": 1644,
+        "n": 2281,
+        "total_slots": 5803545,
+        "total_arm_wall": 5746.723,
+        "cap": 0
+      },
+      "is:8:1:4:self_certainty": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 90,
+            "acc": 54.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 394724,
+            "mean_slots": 2406.8536585365855,
+            "mean_wall": 20.281068292682928,
+            "arm_wall": 135.886,
+            "mean_gen": 225.6280487804878
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 15,
+            "acc": 15.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 446157,
+            "mean_slots": 4461.57,
+            "mean_wall": 62.314537,
+            "arm_wall": 313.291,
+            "mean_gen": 309.61
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 71,
+            "acc": 35.85858585858586,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3099878,
+            "mean_slots": 15655.949494949495,
+            "mean_wall": 335.84258737373733,
+            "arm_wall": 2330.007,
+            "mean_gen": 1152.1666666666667
+          },
+          "math500": {
+            "n": 500,
+            "c": 386,
+            "acc": 77.2,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 4844815,
+            "mean_slots": 9689.63,
+            "mean_wall": 311.132286,
+            "arm_wall": 6038.206,
+            "mean_gen": 780.896
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1100,
+            "acc": 83.39651250947688,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3109494,
+            "mean_slots": 2357.4632297194844,
+            "mean_wall": 22.15411774071266,
+            "arm_wall": 1645.265,
+            "mean_gen": 237.83244882486733
+          }
+        },
+        "macro": 53.26662942971011,
+        "c": 1662,
+        "n": 2281,
+        "total_slots": 11895068,
+        "total_arm_wall": 10462.655,
+        "cap": 0
+      }
+    },
+    "exp1b": {
+      "base": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 61520,
+            "mean_slots": 375.1219512195122,
+            "mean_wall": 3.332489024390244,
+            "arm_wall": 23.434,
+            "mean_gen": 203.90243902439025
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 30,
+            "acc": 30.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 104663,
+            "mean_slots": 1046.63,
+            "mean_wall": 9.177295,
+            "arm_wall": 82.951,
+            "mean_gen": 512.3
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 102,
+            "acc": 51.515151515151516,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 347934,
+            "mean_slots": 1757.2424242424242,
+            "mean_wall": 28.55999848484849,
+            "arm_wall": 243.675,
+            "mean_gen": 1494.020202020202
+          },
+          "math500": {
+            "n": 500,
+            "c": 417,
+            "acc": 83.4,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 520267,
+            "mean_slots": 1040.534,
+            "mean_wall": 19.423,
+            "arm_wall": 422.658,
+            "mean_gen": 943.376
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1235,
+            "acc": 93.63153904473086,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 484556,
+            "mean_slots": 367.36618650492795,
+            "mean_wall": 4.112200606520091,
+            "arm_wall": 196.544,
+            "mean_gen": 266.05837755875666
+          }
+        },
+        "macro": 67.68494786807403,
+        "c": 1915,
+        "n": 2281,
+        "total_slots": 1518940,
+        "total_arm_wall": 969.2620000000001,
+        "cap": 0
+      },
+      "beam:4": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 112,
+            "acc": 68.29268292682927,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 242900,
+            "mean_slots": 1481.0975609756097,
+            "mean_wall": 84.69881097560976,
+            "arm_wall": 447.969,
+            "mean_gen": 199.0548780487805
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 341368,
+            "mean_slots": 3413.68,
+            "mean_wall": 134.337341,
+            "arm_wall": 532.031,
+            "mean_gen": 319.09
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 92,
+            "acc": 46.464646464646464,
+            "cap": 1,
+            "cap_pct": 0.5050505050505051,
+            "total_slots": 1425528,
+            "mean_slots": 7199.636363636364,
+            "mean_wall": 547.0249429292929,
+            "arm_wall": 374.624,
+            "mean_gen": 1536.3636363636363
+          },
+          "math500": {
+            "n": 500,
+            "c": 423,
+            "acc": 84.6,
+            "cap": 8,
+            "cap_pct": 1.6,
+            "total_slots": 2128032,
+            "mean_slots": 4256.064,
+            "mean_wall": 337.48964140000004,
+            "arm_wall": 1665.469,
+            "mean_gen": 966.858
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1113,
+            "acc": 84.38210765731615,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1923348,
+            "mean_slots": 1458.1865049279756,
+            "mean_wall": 81.5436319939348,
+            "arm_wall": 3863.66,
+            "mean_gen": 263.2388172858226
+          }
+        },
+        "macro": 62.14788740975838,
+        "c": 1767,
+        "n": 2281,
+        "total_slots": 6061176,
+        "total_arm_wall": 6883.753,
+        "cap": 9
+      },
+      "mh_power:4.0:256:4": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 129,
+            "acc": 78.65853658536585,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 376392,
+            "mean_slots": 2295.0731707317073,
+            "mean_wall": 20.186384756097564,
+            "arm_wall": 131.953,
+            "mean_gen": 204.21951219512195
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 29,
+            "acc": 29.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 794291,
+            "mean_slots": 7942.91,
+            "mean_wall": 78.575996,
+            "arm_wall": 838.452,
+            "mean_gen": 344.43
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 93,
+            "acc": 46.96969696969697,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 9040700,
+            "mean_slots": 45660.10101010101,
+            "mean_wall": 536.6531111111111,
+            "arm_wall": 5006.464,
+            "mean_gen": 1227.090909090909
+          },
+          "math500": {
+            "n": 500,
+            "c": 420,
+            "acc": 84.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 12066535,
+            "mean_slots": 24133.07,
+            "mean_wall": 274.461001,
+            "arm_wall": 6669.814,
+            "mean_gen": 744.474
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1243,
+            "acc": 94.23805913570887,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3775737,
+            "mean_slots": 2862.5754359363154,
+            "mean_wall": 25.5393639878696,
+            "arm_wall": 1251.985,
+            "mean_gen": 257.2289613343442
+          }
+        },
+        "macro": 66.57325853815433,
+        "c": 1914,
+        "n": 2281,
+        "total_slots": 26053655,
+        "total_arm_wall": 13898.668,
+        "cap": 0
+      },
+      "bon:8:consilience": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 130,
+            "acc": 79.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 316350,
+            "mean_slots": 1928.9634146341464,
+            "mean_wall": 9.727937195121951,
+            "arm_wall": 64.953,
+            "mean_gen": 202.75
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 26,
+            "acc": 26.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 451512,
+            "mean_slots": 4515.12,
+            "mean_wall": 29.619858,
+            "arm_wall": 184.041,
+            "mean_gen": 690.36
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 98,
+            "acc": 49.494949494949495,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2553558,
+            "mean_slots": 12896.757575757576,
+            "mean_wall": 146.88120303030303,
+            "arm_wall": 1428.256,
+            "mean_gen": 1491.0050505050506
+          },
+          "math500": {
+            "n": 500,
+            "c": 435,
+            "acc": 87.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 4147712,
+            "mean_slots": 8295.424,
+            "mean_wall": 182.1769724,
+            "arm_wall": 3963.742,
+            "mean_gen": 943.484
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1238,
+            "acc": 93.85898407884761,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3226537,
+            "mean_slots": 2446.199393479909,
+            "mean_wall": 12.713060576194087,
+            "arm_wall": 529.748,
+            "mean_gen": 264.5208491281274
+          }
+        },
+        "macro": 67.12444525134478,
+        "c": 1927,
+        "n": 2281,
+        "total_slots": 10695669,
+        "total_arm_wall": 6170.740000000001,
+        "cap": 0
+      },
+      "bon:8:self_certainty": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 128,
+            "acc": 78.04878048780488,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 314422,
+            "mean_slots": 1917.2073170731708,
+            "mean_wall": 9.501006097560975,
+            "arm_wall": 57.759,
+            "mean_gen": 203.66463414634146
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 30,
+            "acc": 30.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 434988,
+            "mean_slots": 4349.88,
+            "mean_wall": 28.941094,
+            "arm_wall": 140.923,
+            "mean_gen": 296.53
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 105,
+            "acc": 53.03030303030303,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2635522,
+            "mean_slots": 13310.717171717171,
+            "mean_wall": 272.11843686868684,
+            "arm_wall": 1996.859,
+            "mean_gen": 1249.2474747474748
+          },
+          "math500": {
+            "n": 500,
+            "c": 433,
+            "acc": 86.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 4087333,
+            "mean_slots": 8174.666,
+            "mean_wall": 153.5175504,
+            "arm_wall": 3455.044,
+            "mean_gen": 752.702
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1241,
+            "acc": 94.08642911296437,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3225101,
+            "mean_slots": 2445.1106899166034,
+            "mean_wall": 12.417274298711146,
+            "arm_wall": 517.39,
+            "mean_gen": 250.12130401819562
+          }
+        },
+        "macro": 68.35310252621446,
+        "c": 1937,
+        "n": 2281,
+        "total_slots": 10697366,
+        "total_arm_wall": 6167.974999999999,
+        "cap": 0
+      },
+      "is:4:1:2:consilience": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 179806,
+            "mean_slots": 1096.378048780488,
+            "mean_wall": 5.165659146341463,
+            "arm_wall": 38.895,
+            "mean_gen": 201.3658536585366
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 25,
+            "acc": 25.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 276303,
+            "mean_slots": 2763.03,
+            "mean_wall": 20.265132,
+            "arm_wall": 221.194,
+            "mean_gen": 548.59
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 102,
+            "acc": 51.515151515151516,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1585224,
+            "mean_slots": 8006.181818181818,
+            "mean_wall": 86.39098232323232,
+            "arm_wall": 699.016,
+            "mean_gen": 1432.2878787878788
+          },
+          "math500": {
+            "n": 500,
+            "c": 430,
+            "acc": 86.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2401175,
+            "mean_slots": 4802.35,
+            "mean_wall": 52.1180234,
+            "arm_wall": 1726.671,
+            "mean_gen": 889.696
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1243,
+            "acc": 94.23805913570887,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1660492,
+            "mean_slots": 1258.9021986353298,
+            "mean_wall": 6.687596209249431,
+            "arm_wall": 319.114,
+            "mean_gen": 264.69749810462474
+          }
+        },
+        "macro": 67.32625188626965,
+        "c": 1931,
+        "n": 2281,
+        "total_slots": 6103000,
+        "total_arm_wall": 3004.89,
+        "cap": 0
+      },
+      "is:8:1:4:consilience": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 133,
+            "acc": 81.09756097560975,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 338192,
+            "mean_slots": 2062.1463414634145,
+            "mean_wall": 9.832114024390243,
+            "arm_wall": 87.152,
+            "mean_gen": 201.8719512195122
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 549816,
+            "mean_slots": 5498.16,
+            "mean_wall": 41.658129,
+            "arm_wall": 439.845,
+            "mean_gen": 497.77
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 99,
+            "acc": 50.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3544171,
+            "mean_slots": 17899.853535353537,
+            "mean_wall": 345.12895909090906,
+            "arm_wall": 2914.99,
+            "mean_gen": 1377.2121212121212
+          },
+          "math500": {
+            "n": 500,
+            "c": 433,
+            "acc": 86.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 5389657,
+            "mean_slots": 10779.314,
+            "mean_wall": 268.90291240000005,
+            "arm_wall": 6012.047,
+            "mean_gen": 928.102
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1240,
+            "acc": 94.01061410159211,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3223322,
+            "mean_slots": 2443.7619408642913,
+            "mean_wall": 12.849364670204702,
+            "arm_wall": 612.04,
+            "mean_gen": 264.0439727065959
+          }
+        },
+        "macro": 67.74163501544038,
+        "c": 1932,
+        "n": 2281,
+        "total_slots": 13045158,
+        "total_arm_wall": 10066.073999999999,
+        "cap": 0
+      },
+      "is:4:1:2:self_certainty": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 179280,
+            "mean_slots": 1093.1707317073171,
+            "mean_wall": 5.096701829268293,
+            "arm_wall": 37.201,
+            "mean_gen": 204.6829268292683
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 262960,
+            "mean_slots": 2629.6,
+            "mean_wall": 18.610737,
+            "arm_wall": 152.352,
+            "mean_gen": 333.04
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 105,
+            "acc": 53.03030303030303,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1587970,
+            "mean_slots": 8020.050505050505,
+            "mean_wall": 93.86108434343434,
+            "arm_wall": 1115.994,
+            "mean_gen": 1219.7878787878788
+          },
+          "math500": {
+            "n": 500,
+            "c": 437,
+            "acc": 87.4,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2346889,
+            "mean_slots": 4693.778,
+            "mean_wall": 53.8958604,
+            "arm_wall": 1667.753,
+            "mean_gen": 811.438
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1239,
+            "acc": 93.93479909021987,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1657020,
+            "mean_slots": 1256.2699014404852,
+            "mean_wall": 6.536463229719484,
+            "arm_wall": 312.019,
+            "mean_gen": 255.21607278241092
+          }
+        },
+        "macro": 68.24863018020214,
+        "c": 1939,
+        "n": 2281,
+        "total_slots": 6034119,
+        "total_arm_wall": 3285.319,
+        "cap": 0
+      },
+      "is:8:1:4:self_certainty": {
+        "per_ds": {
+          "humanevalplus": {
+            "n": 164,
+            "c": 127,
+            "acc": 77.4390243902439,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 338688,
+            "mean_slots": 2065.170731707317,
+            "mean_wall": 9.681356707317073,
+            "arm_wall": 99.059,
+            "mean_gen": 205.15853658536585
+          },
+          "livecodebench": {
+            "n": 100,
+            "c": 25,
+            "acc": 25.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 457930,
+            "mean_slots": 4579.3,
+            "mean_wall": 30.972366,
+            "arm_wall": 191.459,
+            "mean_gen": 290.97
+          },
+          "gpqa_diamond": {
+            "n": 198,
+            "c": 104,
+            "acc": 52.525252525252526,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3334215,
+            "mean_slots": 16839.469696969696,
+            "mean_wall": 210.67479999999998,
+            "arm_wall": 2404.062,
+            "mean_gen": 1182.2626262626263
+          },
+          "math500": {
+            "n": 500,
+            "c": 448,
+            "acc": 89.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 5097947,
+            "mean_slots": 10195.894,
+            "mean_wall": 176.858684,
+            "arm_wall": 4115.754,
+            "mean_gen": 757.174
+          },
+          "gsm8k": {
+            "n": 1319,
+            "c": 1245,
+            "acc": 94.38968915845338,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3217991,
+            "mean_slots": 2439.720242608036,
+            "mean_wall": 12.505221379833205,
+            "arm_wall": 595.836,
+            "mean_gen": 251.40940106141016
+          }
+        },
+        "macro": 67.79079321478996,
+        "c": 1949,
+        "n": 2281,
+        "total_slots": 12446771,
+        "total_arm_wall": 7406.17,
+        "cap": 0
+      }
+    },
+    "exp2": {
+      "t1_he": {
+        "base": {
+          "n": 164,
+          "c": 131,
+          "acc": 79.8780487804878,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 63142,
+          "mean_slots": 385.0121951219512,
+          "mean_wall": 2.7502213414634147,
+          "arm_wall": 25.429,
+          "mean_gen": 197.1829268292683
+        },
+        "is:4:2:2:consilience": {
+          "n": 164,
+          "c": 134,
+          "acc": 81.70731707317073,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 170728,
+          "mean_slots": 1041.0243902439024,
+          "mean_wall": 5.32360243902439,
+          "arm_wall": 43.341,
+          "mean_gen": 167.2987804878049
+        },
+        "is:8:2:4:consilience": {
+          "n": 164,
+          "c": 136,
+          "acc": 82.92682926829268,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 331716,
+          "mean_slots": 2022.658536585366,
+          "mean_wall": 8.873344512195121,
+          "arm_wall": 69.952,
+          "mean_gen": 159.53658536585365
+        },
+        "bon:8:neural": {
+          "n": 164,
+          "c": 137,
+          "acc": 83.53658536585365,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 282740,
+          "mean_slots": 1724.0243902439024,
+          "mean_wall": 14.884200609756096,
+          "arm_wall": 139.86,
+          "mean_gen": 194.46341463414635
+        },
+        "is:8:2:4:neural": {
+          "n": 164,
+          "c": 140,
+          "acc": 85.36585365853658,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 464802,
+          "mean_slots": 2834.1585365853657,
+          "mean_wall": 22.53241768292683,
+          "arm_wall": 167.915,
+          "mean_gen": 195.53048780487805
+        },
+        "is:4:1:2:consilience": {
+          "n": 164,
+          "c": 136,
+          "acc": 82.92682926829268,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 168210,
+          "mean_slots": 1025.6707317073171,
+          "mean_wall": 3.196756707317073,
+          "arm_wall": 0.001,
+          "mean_gen": 169.39634146341464
+        },
+        "is:8:1:4:consilience": {
+          "n": 164,
+          "c": 142,
+          "acc": 86.58536585365853,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 285621,
+          "mean_slots": 1741.591463414634,
+          "mean_wall": 5.405084146341464,
+          "arm_wall": 0.001,
+          "mean_gen": 162.7378048780488
+        },
+        "is:8:1:4:neural": {
+          "n": 164,
+          "c": 143,
+          "acc": 87.1951219512195,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 285241,
+          "mean_slots": 1739.2743902439024,
+          "mean_wall": 8.448926219512195,
+          "arm_wall": 0.001,
+          "mean_gen": 193.84146341463415
+        }
+      },
+      "t1_lcb": {
+        "base": {
+          "n": 100,
+          "c": 14,
+          "acc": 14.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 76800,
+          "mean_slots": 768.0,
+          "mean_wall": 3.2123199999999996,
+          "arm_wall": 24.386,
+          "mean_gen": 216.67
+        },
+        "is:4:2:2:consilience": {
+          "n": 100,
+          "c": 13,
+          "acc": 13.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 98755,
+          "mean_slots": 987.55,
+          "mean_wall": 6.54101,
+          "arm_wall": 46.547,
+          "mean_gen": 178.85
+        },
+        "is:8:2:4:consilience": {
+          "n": 100,
+          "c": 17,
+          "acc": 17.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 197882,
+          "mean_slots": 1978.82,
+          "mean_wall": 12.580843999999999,
+          "arm_wall": 64.97,
+          "mean_gen": 188.92
+        },
+        "bon:8:neural": {
+          "n": 100,
+          "c": 23,
+          "acc": 23.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 205273,
+          "mean_slots": 2052.73,
+          "mean_wall": 25.613316,
+          "arm_wall": 153.784,
+          "mean_gen": 256.97
+        },
+        "is:8:2:4:neural": {
+          "n": 100,
+          "c": 21,
+          "acc": 21.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 349144,
+          "mean_slots": 3491.44,
+          "mean_wall": 45.562209,
+          "arm_wall": 219.289,
+          "mean_gen": 219.87
+        },
+        "is:4:1:2:consilience": {
+          "n": 100,
+          "c": 18,
+          "acc": 18.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 150514,
+          "mean_slots": 1505.14,
+          "mean_wall": 4.872434,
+          "arm_wall": 0.001,
+          "mean_gen": 211.17
+        },
+        "is:8:1:4:consilience": {
+          "n": 100,
+          "c": 17,
+          "acc": 17.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 204982,
+          "mean_slots": 2049.82,
+          "mean_wall": 7.6004819999999995,
+          "arm_wall": 0.001,
+          "mean_gen": 210.1
+        },
+        "is:8:1:4:neural": {
+          "n": 100,
+          "c": 22,
+          "acc": 22.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 202546,
+          "mean_slots": 2025.46,
+          "mean_wall": 16.736615999999998,
+          "arm_wall": 0.001,
+          "mean_gen": 220.35
+        }
+      },
+      "t1_rm_he": {
+        "base": {
+          "n": 164,
+          "c": 131,
+          "acc": 79.8780487804878,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 66768,
+          "mean_slots": 407.1219512195122,
+          "mean_wall": 3.503434756097561,
+          "arm_wall": 25.2,
+          "mean_gen": 219.29268292682926
+        }
+      },
+      "t1_rm_lcb": {
+        "base": {
+          "n": 100,
+          "c": 19,
+          "acc": 19.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 87753,
+          "mean_slots": 877.53,
+          "mean_wall": 4.755713,
+          "arm_wall": 0.001,
+          "mean_gen": 326.2
+        }
+      },
+      "t1_ru_he": {
+        "base": {
+          "n": 164,
+          "c": 130,
+          "acc": 79.26829268292683,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 61903,
+          "mean_slots": 377.4573170731707,
+          "mean_wall": 3.1681865853658535,
+          "arm_wall": 21.939,
+          "mean_gen": 189.6280487804878
+        }
+      },
+      "t1_ru_lcb": {
+        "base": {
+          "n": 100,
+          "c": 22,
+          "acc": 22.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 78754,
+          "mean_slots": 787.54,
+          "mean_wall": 3.6161990000000004,
+          "arm_wall": 14.964,
+          "mean_gen": 236.21
+        }
+      },
+      "t2_m": {
+        "base": {
+          "n": 500,
+          "c": 404,
+          "acc": 80.8,
+          "cap": 13,
+          "cap_pct": 2.6,
+          "total_slots": 402653,
+          "mean_slots": 805.306,
+          "mean_wall": 8.442082399999999,
+          "arm_wall": 159.085,
+          "mean_gen": 692.148
+        },
+        "bon:8:neural": {
+          "n": 500,
+          "c": 445,
+          "acc": 89.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2830565,
+          "mean_slots": 5661.13,
+          "mean_wall": 35.723578,
+          "arm_wall": 596.483,
+          "mean_gen": 582.61
+        },
+        "is:4:1:2:consilience": {
+          "n": 500,
+          "c": 426,
+          "acc": 85.2,
+          "cap": 1,
+          "cap_pct": 0.2,
+          "total_slots": 1536178,
+          "mean_slots": 3072.356,
+          "mean_wall": 15.3401502,
+          "arm_wall": 268.028,
+          "mean_gen": 577.284
+        },
+        "is:8:1:4:consilience": {
+          "n": 500,
+          "c": 435,
+          "acc": 87.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3063728,
+          "mean_slots": 6127.456,
+          "mean_wall": 25.583278399999998,
+          "arm_wall": 457.937,
+          "mean_gen": 542.496
+        },
+        "is:8:1:4:neural": {
+          "n": 500,
+          "c": 436,
+          "acc": 87.2,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3095281,
+          "mean_slots": 6190.562,
+          "mean_wall": 39.2909266,
+          "arm_wall": 681.4,
+          "mean_gen": 582.448
+        }
+      },
+      "t2_g": {
+        "base": {
+          "n": 1319,
+          "c": 1252,
+          "acc": 94.92039423805913,
+          "cap": 8,
+          "cap_pct": 0.6065200909780136,
+          "total_slots": 590207,
+          "mean_slots": 447.46550416982564,
+          "mean_wall": 4.0036844579226685,
+          "arm_wall": 233.484,
+          "mean_gen": 330.1576952236543
+        },
+        "is:4:2:2:consilience": {
+          "n": 1319,
+          "c": 1271,
+          "acc": 96.36087945413192,
+          "cap": 4,
+          "cap_pct": 0.3032600454890068,
+          "total_slots": 2610509,
+          "mean_slots": 1979.1576952236542,
+          "mean_wall": 9.855940030326003,
+          "arm_wall": 413.09,
+          "mean_gen": 301.72630780894616
+        },
+        "is:8:2:4:consilience": {
+          "n": 1319,
+          "c": 1270,
+          "acc": 96.28506444275966,
+          "cap": 1,
+          "cap_pct": 0.0758150113722517,
+          "total_slots": 5469591,
+          "mean_slots": 4146.771038665655,
+          "mean_wall": 20.51136679302502,
+          "arm_wall": 853.672,
+          "mean_gen": 293.2274450341168
+        },
+        "bon:8:neural": {
+          "n": 1319,
+          "c": 1276,
+          "acc": 96.73995451099317,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3776227,
+          "mean_slots": 2862.9469294920395,
+          "mean_wall": 22.332467096285065,
+          "arm_wall": 929.75,
+          "mean_gen": 305.5420773313116
+        },
+        "is:8:2:4:neural": {
+          "n": 1319,
+          "c": 1273,
+          "acc": 96.51250947687642,
+          "cap": 1,
+          "cap_pct": 0.0758150113722517,
+          "total_slots": 6920129,
+          "mean_slots": 5246.496588324489,
+          "mean_wall": 48.16899977255497,
+          "arm_wall": 2001.144,
+          "mean_gen": 306.6823351023503
+        },
+        "is:4:1:2:consilience": {
+          "n": 1319,
+          "c": 1267,
+          "acc": 96.0576194086429,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2042972,
+          "mean_slots": 1548.879454131918,
+          "mean_wall": 6.306262395754359,
+          "arm_wall": 369.264,
+          "mean_gen": 297.3176648976497
+        },
+        "is:8:1:4:consilience": {
+          "n": 1319,
+          "c": 1269,
+          "acc": 96.20924943138742,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3972196,
+          "mean_slots": 3011.5208491281273,
+          "mean_wall": 11.079215314632298,
+          "arm_wall": 644.764,
+          "mean_gen": 293.0257771038666
+        },
+        "is:8:1:4:neural": {
+          "n": 1319,
+          "c": 1275,
+          "acc": 96.66413949962093,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3966138,
+          "mean_slots": 3006.9279757391964,
+          "mean_wall": 16.641036542835483,
+          "arm_wall": 936.914,
+          "mean_gen": 307.3639120545868
+        }
+      },
+      "t2_s_m": {
+        "base": {
+          "n": 500,
+          "c": 377,
+          "acc": 75.4,
+          "cap": 40,
+          "cap_pct": 8.0,
+          "total_slots": 481122,
+          "mean_slots": 962.244,
+          "mean_wall": 10.967178,
+          "arm_wall": 138.412,
+          "mean_gen": 849.086
+        }
+      },
+      "t2_s_g": {
+        "base": {
+          "n": 1319,
+          "c": 1100,
+          "acc": 83.39651250947688,
+          "cap": 180,
+          "cap_pct": 13.646702047005308,
+          "total_slots": 1471495,
+          "mean_slots": 1115.6141015921153,
+          "mean_wall": 13.573827293404094,
+          "arm_wall": 527.762,
+          "mean_gen": 998.3062926459439
+        }
+      },
+      "t2_e_m": {
+        "base": {
+          "n": 500,
+          "c": 347,
+          "acc": 69.4,
+          "cap": 25,
+          "cap_pct": 5.0,
+          "total_slots": 442979,
+          "mean_slots": 885.958,
+          "mean_wall": 9.830834999999999,
+          "arm_wall": 125.908,
+          "mean_gen": 772.8
+        }
+      },
+      "t2_e_g": {
+        "base": {
+          "n": 1319,
+          "c": 1192,
+          "acc": 90.37149355572403,
+          "cap": 4,
+          "cap_pct": 0.3032600454890068,
+          "total_slots": 611920,
+          "mean_slots": 463.92721758908266,
+          "mean_wall": 4.299963153904473,
+          "arm_wall": 175.059,
+          "mean_gen": 346.6194086429113
+        }
+      },
+      "t2r_m": {
+        "base": {
+          "n": 500,
+          "c": 82,
+          "acc": 16.4,
+          "cap": 41,
+          "cap_pct": 8.2,
+          "total_slots": 502391,
+          "mean_slots": 1004.782,
+          "mean_wall": 11.3302302,
+          "arm_wall": 267.423,
+          "mean_gen": 891.624
+        },
+        "bon:8:neural": {
+          "n": 500,
+          "c": 199,
+          "acc": 39.8,
+          "cap": 18,
+          "cap_pct": 3.6,
+          "total_slots": 3638427,
+          "mean_slots": 7276.854,
+          "mean_wall": 77.2623718,
+          "arm_wall": 1656.684,
+          "mean_gen": 601.932
+        },
+        "is:4:1:2:consilience": {
+          "n": 500,
+          "c": 85,
+          "acc": 17.0,
+          "cap": 2,
+          "cap_pct": 0.4,
+          "total_slots": 1924554,
+          "mean_slots": 3849.108,
+          "mean_wall": 29.3200114,
+          "arm_wall": 653.548,
+          "mean_gen": 399.88
+        },
+        "is:8:1:4:consilience": {
+          "n": 500,
+          "c": 77,
+          "acc": 15.4,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3860709,
+          "mean_slots": 7721.418,
+          "mean_wall": 44.568158600000004,
+          "arm_wall": 1009.438,
+          "mean_gen": 341.992
+        },
+        "is:8:1:4:neural": {
+          "n": 500,
+          "c": 193,
+          "acc": 38.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3996138,
+          "mean_slots": 7992.276,
+          "mean_wall": 84.8073994,
+          "arm_wall": 1839.42,
+          "mean_gen": 484.338
+        }
+      },
+      "t2r_g": {
+        "base": {
+          "n": 1319,
+          "c": 865,
+          "acc": 65.57998483699772,
+          "cap": 101,
+          "cap_pct": 7.657316148597422,
+          "total_slots": 1239245,
+          "mean_slots": 939.5337376800607,
+          "mean_wall": 10.393407505686126,
+          "arm_wall": 593.614,
+          "mean_gen": 822.2259287338893
+        },
+        "bon:8:neural": {
+          "n": 1319,
+          "c": 1142,
+          "acc": 86.58074298711145,
+          "cap": 2,
+          "cap_pct": 0.1516300227445034,
+          "total_slots": 9617296,
+          "mean_slots": 7291.354056103109,
+          "mean_wall": 78.39106300227445,
+          "arm_wall": 4358.78,
+          "mean_gen": 309.70128885519335
+        },
+        "is:4:1:2:consilience": {
+          "n": 1319,
+          "c": 974,
+          "acc": 73.84382107657316,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 5131064,
+          "mean_slots": 3890.116755117513,
+          "mean_wall": 29.02210409401061,
+          "arm_wall": 1641.162,
+          "mean_gen": 459.52918877937833
+        },
+        "is:8:1:4:consilience": {
+          "n": 1319,
+          "c": 1032,
+          "acc": 78.24109173616377,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 10002635,
+          "mean_slots": 7583.49886277483,
+          "mean_wall": 44.23578180439727,
+          "arm_wall": 2490.36,
+          "mean_gen": 383.420773313116
+        },
+        "is:8:1:4:neural": {
+          "n": 1319,
+          "c": 1109,
+          "acc": 84.07884761182714,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 9721963,
+          "mean_slots": 7370.707354056103,
+          "mean_wall": 80.05921834723274,
+          "arm_wall": 4449.83,
+          "mean_gen": 326.02198635329796
+        }
+      },
+      "t3_b": {
+        "base": {
+          "n": 500,
+          "c": 432,
+          "acc": 86.4,
+          "cap": 27,
+          "cap_pct": 5.4,
+          "total_slots": 2355298,
+          "mean_slots": 4710.596,
+          "mean_wall": 120.820047,
+          "arm_wall": 0.001,
+          "mean_gen": 4620.438
+        },
+        "bon:8:neural": {
+          "n": 500,
+          "c": 439,
+          "acc": 87.8,
+          "cap": 29,
+          "cap_pct": 5.8,
+          "total_slots": 19227172,
+          "mean_slots": 38454.344,
+          "mean_wall": 160.76301759999998,
+          "arm_wall": 2178.854,
+          "mean_gen": 4123.238
+        },
+        "is:4:1:2:consilience": {
+          "n": 500,
+          "c": 441,
+          "acc": 88.2,
+          "cap": 7,
+          "cap_pct": 1.4,
+          "total_slots": 11917148,
+          "mean_slots": 23834.296,
+          "mean_wall": 484.0820714,
+          "arm_wall": 0.001,
+          "mean_gen": 3795.908
+        },
+        "is:8:1:4:consilience": {
+          "n": 500,
+          "c": 454,
+          "acc": 90.8,
+          "cap": 2,
+          "cap_pct": 0.4,
+          "total_slots": 27610188,
+          "mean_slots": 55220.376,
+          "mean_wall": 264.71941619999996,
+          "arm_wall": 3826.141,
+          "mean_gen": 3360.608
+        },
+        "is:8:1:4:neural": {
+          "n": 500,
+          "c": 450,
+          "acc": 90.0,
+          "cap": 4,
+          "cap_pct": 0.8,
+          "total_slots": 27166724,
+          "mean_slots": 54333.448,
+          "mean_wall": 248.17854319999998,
+          "arm_wall": 3369.163,
+          "mean_gen": 3781.412
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 500,
+          "c": 434,
+          "acc": 86.8,
+          "cap": 8,
+          "cap_pct": 1.6,
+          "total_slots": 12061481,
+          "mean_slots": 24122.962,
+          "mean_wall": 126.7373286,
+          "arm_wall": 1877.61,
+          "mean_gen": 4467.174
+        }
+      },
+      "t3_rl": {
+        "base": {
+          "n": 500,
+          "c": 452,
+          "acc": 90.4,
+          "cap": 4,
+          "cap_pct": 0.8,
+          "total_slots": 1619197,
+          "mean_slots": 3238.394,
+          "mean_wall": 77.404672,
+          "arm_wall": 1398.699,
+          "mean_gen": 3150.236
+        }
+      },
+      "t4_g": {
+        "base": {
+          "n": 198,
+          "c": 54,
+          "acc": 27.272727272727273,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 210770,
+          "mean_slots": 1064.4949494949494,
+          "mean_wall": 11.212106565656565,
+          "arm_wall": 147.877,
+          "mean_gen": 807.3737373737374
+        },
+        "bon:8:neural": {
+          "n": 198,
+          "c": 75,
+          "acc": 37.878787878787875,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1304568,
+          "mean_slots": 6588.727272727273,
+          "mean_wall": 58.54542121212121,
+          "arm_wall": 861.439,
+          "mean_gen": 711.2272727272727
+        },
+        "is:4:1:2:consilience": {
+          "n": 198,
+          "c": 61,
+          "acc": 30.80808080808081,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 705548,
+          "mean_slots": 3563.373737373737,
+          "mean_wall": 22.807699494949496,
+          "arm_wall": 231.517,
+          "mean_gen": 703.1919191919192
+        },
+        "is:8:1:4:consilience": {
+          "n": 198,
+          "c": 59,
+          "acc": 29.7979797979798,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1439603,
+          "mean_slots": 7270.722222222223,
+          "mean_wall": 43.64455353535354,
+          "arm_wall": 741.579,
+          "mean_gen": 683.060606060606
+        },
+        "is:8:1:4:neural": {
+          "n": 198,
+          "c": 64,
+          "acc": 32.323232323232325,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1487073,
+          "mean_slots": 7510.469696969697,
+          "mean_wall": 65.34283636363637,
+          "arm_wall": 1379.685,
+          "mean_gen": 695.7474747474747
+        }
+      },
+      "t4_m": {
+        "base": {
+          "n": 500,
+          "c": 156,
+          "acc": 31.2,
+          "cap": 3,
+          "cap_pct": 0.6,
+          "total_slots": 464939,
+          "mean_slots": 929.878,
+          "mean_wall": 12.057626,
+          "arm_wall": 582.558,
+          "mean_gen": 836.06
+        },
+        "bon:8:neural": {
+          "n": 500,
+          "c": 246,
+          "acc": 49.2,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3179461,
+          "mean_slots": 6358.922,
+          "mean_wall": 70.38991419999999,
+          "arm_wall": 1608.299,
+          "mean_gen": 537.056
+        },
+        "is:4:1:2:consilience": {
+          "n": 500,
+          "c": 150,
+          "acc": 30.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1572272,
+          "mean_slots": 3144.544,
+          "mean_wall": 25.774785,
+          "arm_wall": 731.046,
+          "mean_gen": 579.678
+        },
+        "is:8:1:4:consilience": {
+          "n": 500,
+          "c": 145,
+          "acc": 29.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3368888,
+          "mean_slots": 6737.776,
+          "mean_wall": 51.567191,
+          "arm_wall": 1187.605,
+          "mean_gen": 555.756
+        },
+        "is:8:1:4:neural": {
+          "n": 500,
+          "c": 238,
+          "acc": 47.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3320863,
+          "mean_slots": 6641.726,
+          "mean_wall": 71.0603948,
+          "arm_wall": 1915.51,
+          "mean_gen": 529.008
+        }
+      },
+      "t4_rl_g": {
+        "base": {
+          "n": 198,
+          "c": 63,
+          "acc": 31.818181818181817,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 208935,
+          "mean_slots": 1055.2272727272727,
+          "mean_wall": 12.204156565656566,
+          "arm_wall": 85.807,
+          "mean_gen": 798.1060606060606
+        }
+      },
+      "t4_rl_m": {
+        "base": {
+          "n": 500,
+          "c": 241,
+          "acc": 48.2,
+          "cap": 1,
+          "cap_pct": 0.2,
+          "total_slots": 476005,
+          "mean_slots": 952.01,
+          "mean_wall": 13.064516600000001,
+          "arm_wall": 480.488,
+          "mean_gen": 858.192
+        }
+      },
+      "t5_g": {
+        "base": {
+          "n": 198,
+          "c": 65,
+          "acc": 32.82828282828283,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 199677,
+          "mean_slots": 1008.469696969697,
+          "mean_wall": 9.05080101010101,
+          "arm_wall": 86.795,
+          "mean_gen": 728.2474747474747
+        },
+        "bon:8:neural": {
+          "n": 198,
+          "c": 86,
+          "acc": 43.43434343434343,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1209560,
+          "mean_slots": 6108.888888888889,
+          "mean_wall": 38.843266161616164,
+          "arm_wall": 365.207,
+          "mean_gen": 694.8535353535353
+        },
+        "is:4:1:2:consilience": {
+          "n": 198,
+          "c": 73,
+          "acc": 36.86868686868687,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 740670,
+          "mean_slots": 3740.757575757576,
+          "mean_wall": 19.205713131313132,
+          "arm_wall": 483.65,
+          "mean_gen": 714.4343434343434
+        },
+        "is:8:1:4:consilience": {
+          "n": 198,
+          "c": 76,
+          "acc": 38.38383838383838,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1318535,
+          "mean_slots": 6659.267676767677,
+          "mean_wall": 26.461938888888888,
+          "arm_wall": 234.364,
+          "mean_gen": 695.7525252525253
+        },
+        "is:8:1:4:neural": {
+          "n": 198,
+          "c": 90,
+          "acc": 45.45454545454545,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1331842,
+          "mean_slots": 6726.474747474747,
+          "mean_wall": 42.85854949494949,
+          "arm_wall": 382.759,
+          "mean_gen": 696.0353535353536
+        }
+      },
+      "t5_m": {
+        "base": {
+          "n": 500,
+          "c": 386,
+          "acc": 77.2,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 365424,
+          "mean_slots": 730.848,
+          "mean_wall": 7.3891800000000005,
+          "arm_wall": 120.242,
+          "mean_gen": 616.69
+        },
+        "bon:8:neural": {
+          "n": 500,
+          "c": 413,
+          "acc": 82.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2611057,
+          "mean_slots": 5222.114,
+          "mean_wall": 30.094824799999998,
+          "arm_wall": 507.981,
+          "mean_gen": 595.518
+        },
+        "is:4:1:2:consilience": {
+          "n": 500,
+          "c": 394,
+          "acc": 78.8,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1373344,
+          "mean_slots": 2746.688,
+          "mean_wall": 11.6181582,
+          "arm_wall": 197.919,
+          "mean_gen": 593.898
+        },
+        "is:8:1:4:consilience": {
+          "n": 500,
+          "c": 389,
+          "acc": 77.8,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2819311,
+          "mean_slots": 5638.622,
+          "mean_wall": 21.4016942,
+          "arm_wall": 360.307,
+          "mean_gen": 586.376
+        },
+        "is:8:1:4:neural": {
+          "n": 500,
+          "c": 410,
+          "acc": 82.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2797718,
+          "mean_slots": 5595.436,
+          "mean_wall": 32.4656066,
+          "arm_wall": 530.667,
+          "mean_gen": 598.936
+        }
+      },
+      "t5_rl_g": {
+        "base": {
+          "n": 198,
+          "c": 65,
+          "acc": 32.82828282828283,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 239888,
+          "mean_slots": 1211.5555555555557,
+          "mean_wall": 12.475808585858585,
+          "arm_wall": 87.999,
+          "mean_gen": 932.3333333333334
+        }
+      },
+      "t5_rl_m": {
+        "base": {
+          "n": 500,
+          "c": 372,
+          "acc": 74.4,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 433347,
+          "mean_slots": 866.694,
+          "mean_wall": 9.5537886,
+          "arm_wall": 116.119,
+          "mean_gen": 753.536
+        }
+      }
+    },
+    "exp345": {
+      "math500": {
+        "base": {
+          "n": 500,
+          "c": 417,
+          "acc": 83.4,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 520267,
+          "mean_slots": 1040.534,
+          "mean_wall": 19.423,
+          "arm_wall": 422.658,
+          "mean_gen": 943.376
+        },
+        "bon:8:self_certainty": {
+          "n": 500,
+          "c": 433,
+          "acc": 86.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 4087333,
+          "mean_slots": 8174.666,
+          "mean_wall": 153.5175504,
+          "arm_wall": 3455.044,
+          "mean_gen": 752.702
+        },
+        "bon:8:consilience": {
+          "n": 500,
+          "c": 435,
+          "acc": 87.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 4147712,
+          "mean_slots": 8295.424,
+          "mean_wall": 182.1769724,
+          "arm_wall": 3963.742,
+          "mean_gen": 943.484
+        },
+        "mh_power:4.0:256:4": {
+          "n": 500,
+          "c": 420,
+          "acc": 84.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 12066535,
+          "mean_slots": 24133.07,
+          "mean_wall": 274.461001,
+          "arm_wall": 6669.814,
+          "mean_gen": 744.474
+        },
+        "is:4:1:2:consilience": {
+          "n": 500,
+          "c": 430,
+          "acc": 86.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2401175,
+          "mean_slots": 4802.35,
+          "mean_wall": 52.1180234,
+          "arm_wall": 1726.671,
+          "mean_gen": 889.696
+        },
+        "is:8:1:4:consilience": {
+          "n": 500,
+          "c": 433,
+          "acc": 86.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 5389657,
+          "mean_slots": 10779.314,
+          "mean_wall": 268.90291240000005,
+          "arm_wall": 6012.047,
+          "mean_gen": 928.102
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 500,
+          "c": 437,
+          "acc": 87.4,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2346889,
+          "mean_slots": 4693.778,
+          "mean_wall": 53.8958604,
+          "arm_wall": 1667.753,
+          "mean_gen": 811.438
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 500,
+          "c": 448,
+          "acc": 89.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 5097947,
+          "mean_slots": 10195.894,
+          "mean_wall": 176.858684,
+          "arm_wall": 4115.754,
+          "mean_gen": 757.174
+        },
+        "beam:4": {
+          "n": 500,
+          "c": 423,
+          "acc": 84.6,
+          "cap": 8,
+          "cap_pct": 1.6,
+          "total_slots": 2128032,
+          "mean_slots": 4256.064,
+          "mean_wall": 337.48964140000004,
+          "arm_wall": 1665.469,
+          "mean_gen": 966.858
+        },
+        "bon:2:self_certainty": {
+          "n": 500,
+          "c": 433,
+          "acc": 86.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1084173,
+          "mean_slots": 2168.346,
+          "mean_wall": 35.065906600000005,
+          "arm_wall": 1292.409,
+          "mean_gen": 839.532
+        },
+        "bon:4:self_certainty": {
+          "n": 500,
+          "c": 435,
+          "acc": 87.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2180009,
+          "mean_slots": 4360.018,
+          "mean_wall": 90.1737266,
+          "arm_wall": 2286.161,
+          "mean_gen": 783.156
+        },
+        "bon:16:self_certainty": {
+          "n": 500,
+          "c": 435,
+          "acc": 87.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 8285178,
+          "mean_slots": 16570.356,
+          "mean_wall": 345.4255308,
+          "arm_wall": 7004.149,
+          "mean_gen": 736.072
+        },
+        "is:2:1:4:self_certainty": {
+          "n": 500,
+          "c": 443,
+          "acc": 88.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1370051,
+          "mean_slots": 2740.102,
+          "mean_wall": 42.8161116,
+          "arm_wall": 1501.922,
+          "mean_gen": 818.618
+        },
+        "is:4:1:4:self_certainty": {
+          "n": 500,
+          "c": 430,
+          "acc": 86.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2508664,
+          "mean_slots": 5017.328,
+          "mean_wall": 60.769786399999994,
+          "arm_wall": 1527.001,
+          "mean_gen": 772.222
+        },
+        "is:12:1:4:self_certainty": {
+          "n": 500,
+          "c": 441,
+          "acc": 88.2,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 7536107,
+          "mean_slots": 15072.214,
+          "mean_wall": 350.02963439999996,
+          "arm_wall": 7015.109,
+          "mean_gen": 736.574
+        },
+        "is:16:1:4:self_certainty": {
+          "n": 500,
+          "c": 438,
+          "acc": 87.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 9980077,
+          "mean_slots": 19960.154,
+          "mean_wall": 467.2386444,
+          "arm_wall": 9220.588,
+          "mean_gen": 720.708
+        },
+        "is:8:1:1:self_certainty": {
+          "n": 500,
+          "c": 438,
+          "acc": 87.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 4049643,
+          "mean_slots": 8099.286,
+          "mean_wall": 152.5937624,
+          "arm_wall": 3430.548,
+          "mean_gen": 750.056
+        },
+        "is:8:1:2:self_certainty": {
+          "n": 500,
+          "c": 438,
+          "acc": 87.6,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 4657149,
+          "mean_slots": 9314.298,
+          "mean_wall": 148.5181294,
+          "arm_wall": 3960.898,
+          "mean_gen": 752.244
+        },
+        "is:8:1:3:self_certainty": {
+          "n": 500,
+          "c": 437,
+          "acc": 87.4,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 5072086,
+          "mean_slots": 10144.172,
+          "mean_wall": 216.16421419999998,
+          "arm_wall": 4684.704,
+          "mean_gen": 764.354
+        },
+        "is:8:1:6:self_certainty": {
+          "n": 500,
+          "c": 432,
+          "acc": 86.4,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 5335635,
+          "mean_slots": 10671.27,
+          "mean_wall": 214.39327559999998,
+          "arm_wall": 5661.517,
+          "mean_gen": 759.878
+        },
+        "beam:2": {
+          "n": 500,
+          "c": 414,
+          "acc": 82.8,
+          "cap": 5,
+          "cap_pct": 1.0,
+          "total_slots": 1081072,
+          "mean_slots": 2162.144,
+          "mean_wall": 185.8182968,
+          "arm_wall": 3699.819,
+          "mean_gen": 983.914
+        }
+      },
+      "livecodebench": {
+        "base": {
+          "n": 100,
+          "c": 30,
+          "acc": 30.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 104663,
+          "mean_slots": 1046.63,
+          "mean_wall": 9.177295,
+          "arm_wall": 82.951,
+          "mean_gen": 512.3
+        },
+        "bon:8:self_certainty": {
+          "n": 100,
+          "c": 30,
+          "acc": 30.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 434988,
+          "mean_slots": 4349.88,
+          "mean_wall": 28.941094,
+          "arm_wall": 140.923,
+          "mean_gen": 296.53
+        },
+        "bon:8:consilience": {
+          "n": 100,
+          "c": 26,
+          "acc": 26.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 451512,
+          "mean_slots": 4515.12,
+          "mean_wall": 29.619858,
+          "arm_wall": 184.041,
+          "mean_gen": 690.36
+        },
+        "mh_power:4.0:256:4": {
+          "n": 100,
+          "c": 29,
+          "acc": 29.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 794291,
+          "mean_slots": 7942.91,
+          "mean_wall": 78.575996,
+          "arm_wall": 838.452,
+          "mean_gen": 344.43
+        },
+        "is:4:1:2:consilience": {
+          "n": 100,
+          "c": 25,
+          "acc": 25.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 276303,
+          "mean_slots": 2763.03,
+          "mean_wall": 20.265132,
+          "arm_wall": 221.194,
+          "mean_gen": 548.59
+        },
+        "is:8:1:4:consilience": {
+          "n": 100,
+          "c": 27,
+          "acc": 27.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 549816,
+          "mean_slots": 5498.16,
+          "mean_wall": 41.658129,
+          "arm_wall": 439.845,
+          "mean_gen": 497.77
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 100,
+          "c": 27,
+          "acc": 27.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 262960,
+          "mean_slots": 2629.6,
+          "mean_wall": 18.610737,
+          "arm_wall": 152.352,
+          "mean_gen": 333.04
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 100,
+          "c": 25,
+          "acc": 25.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 457930,
+          "mean_slots": 4579.3,
+          "mean_wall": 30.972366,
+          "arm_wall": 191.459,
+          "mean_gen": 290.97
+        },
+        "beam:4": {
+          "n": 100,
+          "c": 27,
+          "acc": 27.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 341368,
+          "mean_slots": 3413.68,
+          "mean_wall": 134.337341,
+          "arm_wall": 532.031,
+          "mean_gen": 319.09
+        },
+        "bon:2:self_certainty": {
+          "n": 100,
+          "c": 28,
+          "acc": 28.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 162330,
+          "mean_slots": 1623.3,
+          "mean_wall": 13.101856,
+          "arm_wall": 141.021,
+          "mean_gen": 409.83
+        },
+        "bon:4:self_certainty": {
+          "n": 100,
+          "c": 30,
+          "acc": 30.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 240149,
+          "mean_slots": 2401.49,
+          "mean_wall": 15.749619000000001,
+          "arm_wall": 132.843,
+          "mean_gen": 322.86
+        },
+        "bon:16:self_certainty": {
+          "n": 100,
+          "c": 31,
+          "acc": 31.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 866111,
+          "mean_slots": 8661.11,
+          "mean_wall": 58.450728,
+          "arm_wall": 311.523,
+          "mean_gen": 287.43
+        },
+        "is:2:1:4:self_certainty": {
+          "n": 100,
+          "c": 26,
+          "acc": 26.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 158411,
+          "mean_slots": 1584.11,
+          "mean_wall": 13.133284000000002,
+          "arm_wall": 98.995,
+          "mean_gen": 342.03
+        },
+        "is:4:1:4:self_certainty": {
+          "n": 100,
+          "c": 24,
+          "acc": 24.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 274399,
+          "mean_slots": 2743.99,
+          "mean_wall": 19.307725,
+          "arm_wall": 194.465,
+          "mean_gen": 332.0
+        },
+        "is:12:1:4:self_certainty": {
+          "n": 100,
+          "c": 27,
+          "acc": 27.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 633772,
+          "mean_slots": 6337.72,
+          "mean_wall": 40.8053,
+          "arm_wall": 209.878,
+          "mean_gen": 282.29
+        },
+        "is:16:1:4:self_certainty": {
+          "n": 100,
+          "c": 27,
+          "acc": 27.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 853203,
+          "mean_slots": 8532.03,
+          "mean_wall": 59.779286,
+          "arm_wall": 486.218,
+          "mean_gen": 275.37
+        },
+        "is:8:1:1:self_certainty": {
+          "n": 100,
+          "c": 26,
+          "acc": 26.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 480750,
+          "mean_slots": 4807.5,
+          "mean_wall": 33.043924000000004,
+          "arm_wall": 388.513,
+          "mean_gen": 286.51
+        },
+        "is:8:1:2:self_certainty": {
+          "n": 100,
+          "c": 27,
+          "acc": 27.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 455018,
+          "mean_slots": 4550.18,
+          "mean_wall": 29.566959,
+          "arm_wall": 222.137,
+          "mean_gen": 298.0
+        },
+        "is:8:1:3:self_certainty": {
+          "n": 100,
+          "c": 28,
+          "acc": 28.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 471161,
+          "mean_slots": 4711.61,
+          "mean_wall": 30.695589,
+          "arm_wall": 237.437,
+          "mean_gen": 291.83
+        },
+        "is:8:1:6:self_certainty": {
+          "n": 100,
+          "c": 28,
+          "acc": 28.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 488348,
+          "mean_slots": 4883.48,
+          "mean_wall": 32.307934,
+          "arm_wall": 389.756,
+          "mean_gen": 296.33
+        },
+        "beam:2": {
+          "n": 100,
+          "c": 29,
+          "acc": 29.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 206906,
+          "mean_slots": 2069.06,
+          "mean_wall": 108.023108,
+          "arm_wall": 642.118,
+          "mean_gen": 500.2
+        },
+        "beam:8": {
+          "n": 100,
+          "c": 28,
+          "acc": 28.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 666496,
+          "mean_slots": 6664.96,
+          "mean_wall": 234.921277,
+          "arm_wall": 952.357,
+          "mean_gen": 298.79
+        }
+      }
+    },
+    "exp6a": {
+      "math500": {
+        "n": 500,
+        "total_samples": 8000,
+        "nontriv": 169,
+        "mean1": 85.175,
+        "first1": 84.2,
+        "pass16": 96.6,
+        "signals": {
+          "consilience": {
+            "global_auc": 0.4947582707593093,
+            "within_q_auc": 0.5806488969204486,
+            "nontriv": 174,
+            "bon8_c": 434,
+            "bon8_acc": 86.8,
+            "bon16_c": 430,
+            "bon16_acc": 86.0,
+            "quantiles": [
+              -25.288745061556497,
+              -19.014674471986723,
+              -17.47585360640458,
+              -5.634250540548264,
+              4.883200682885163,
+              6.152916793257572,
+              13.224388641119006
+            ]
+          },
+          "self_certainty": {
+            "global_auc": 0.8808867865039293,
+            "within_q_auc": 0.6449013182740994,
+            "nontriv": 169,
+            "bon8_c": 438,
+            "bon8_acc": 87.6,
+            "bon16_c": 436,
+            "bon16_acc": 87.2,
+            "quantiles": [
+              14.151147973329717,
+              24.75146205102891,
+              25.277239485005005,
+              33.961578273569486,
+              43.65744508051033,
+              44.08116459886275,
+              46.354286031665914
+            ]
+          },
+          "neural": {
+            "global_auc": 0.8805459422644877,
+            "within_q_auc": 0.6915413174104003,
+            "nontriv": 169,
+            "bon8_c": 448,
+            "bon8_acc": 89.6,
+            "bon16_c": 448,
+            "bon16_acc": 89.6,
+            "quantiles": [
+              0.0026618491392582655,
+              0.016123045086860657,
+              0.025946007184684275,
+              0.9247816205024719,
+              0.9941329634189606,
+              0.9956551790237427,
+              0.9982374906539917
+            ]
+          },
+          "vote": {
+            "global_auc": 0.982518631663508,
+            "within_q_auc": 0.8769534213321195,
+            "nontriv": 169,
+            "bon8_c": 455,
+            "bon8_acc": 91.0,
+            "bon16_c": 455,
+            "bon16_acc": 91.0,
+            "quantiles": [
+              0.0625,
+              0.0625,
+              0.0625,
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "gsm8k": {
+        "n": 1319,
+        "total_samples": 21104,
+        "nontriv": 201,
+        "mean1": 93.40883244882487,
+        "first1": 93.2524639878696,
+        "pass16": 97.9529946929492,
+        "signals": {
+          "consilience": {
+            "global_auc": 0.4824083242722836,
+            "within_q_auc": 0.5981902542621454,
+            "nontriv": 193,
+            "bon8_c": 1230,
+            "bon8_acc": 93.2524639878696,
+            "bon16_c": 1237,
+            "bon16_acc": 93.78316906747536,
+            "quantiles": [
+              -27.733994378214295,
+              -18.37108383491045,
+              -16.970167973197274,
+              -5.325519386638296,
+              4.540794142511158,
+              5.720196293480873,
+              11.575846884467385
+            ]
+          },
+          "self_certainty": {
+            "global_auc": 0.8202447756506442,
+            "within_q_auc": 0.6371932603742304,
+            "nontriv": 201,
+            "bon8_c": 1250,
+            "bon8_acc": 94.76876421531463,
+            "bon16_c": 1251,
+            "bon16_acc": 94.84457922668689,
+            "quantiles": [
+              23.373965426589752,
+              29.04709040723185,
+              30.142429906725724,
+              40.984269777448915,
+              49.636445466928244,
+              50.28351955831152,
+              53.48450796665289
+            ]
+          },
+          "neural": {
+            "global_auc": 0.9146499390626446,
+            "within_q_auc": 0.8656391321503262,
+            "nontriv": 201,
+            "bon8_c": 1266,
+            "bon8_acc": 95.98180439727066,
+            "bon16_c": 1273,
+            "bon16_acc": 96.51250947687642,
+            "quantiles": [
+              0.00029997449018992484,
+              0.008180324560962618,
+              0.016862898711115123,
+              0.9800118803977966,
+              0.9983200323581696,
+              0.9987338215112687,
+              0.9996898174285889
+            ]
+          },
+          "vote": {
+            "global_auc": 0.8841014678537809,
+            "within_q_auc": 0.8169519535191176,
+            "nontriv": 201,
+            "bon8_c": 1250,
+            "bon8_acc": 94.76876421531463,
+            "bon16_c": 1250,
+            "bon16_acc": 94.76876421531463,
+            "quantiles": [
+              0.0625,
+              0.0625,
+              0.125,
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      }
+    },
+    "exp6b": {
+      "base": {
+        "n": 500,
+        "c": 417,
+        "acc": 83.4,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 520267,
+        "mean_slots": 1040.534,
+        "mean_wall": 19.423,
+        "arm_wall": 422.658,
+        "mean_gen": 943.376
+      },
+      "bon:8:self_certainty": {
+        "n": 500,
+        "c": 433,
+        "acc": 86.6,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 4087333,
+        "mean_slots": 8174.666,
+        "mean_wall": 153.5175504,
+        "arm_wall": 3455.044,
+        "mean_gen": 752.702
+      },
+      "bon:8:consilience": {
+        "n": 500,
+        "c": 435,
+        "acc": 87.0,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 4147712,
+        "mean_slots": 8295.424,
+        "mean_wall": 182.1769724,
+        "arm_wall": 3963.742,
+        "mean_gen": 943.484
+      },
+      "mh_power:4.0:256:4": {
+        "n": 500,
+        "c": 420,
+        "acc": 84.0,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 12066535,
+        "mean_slots": 24133.07,
+        "mean_wall": 274.461001,
+        "arm_wall": 6669.814,
+        "mean_gen": 744.474
+      },
+      "is:4:1:2:consilience": {
+        "n": 500,
+        "c": 430,
+        "acc": 86.0,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 2401175,
+        "mean_slots": 4802.35,
+        "mean_wall": 52.1180234,
+        "arm_wall": 1726.671,
+        "mean_gen": 889.696
+      },
+      "is:8:1:4:consilience": {
+        "n": 500,
+        "c": 433,
+        "acc": 86.6,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 5389657,
+        "mean_slots": 10779.314,
+        "mean_wall": 268.90291240000005,
+        "arm_wall": 6012.047,
+        "mean_gen": 928.102
+      },
+      "is:4:1:2:self_certainty": {
+        "n": 500,
+        "c": 437,
+        "acc": 87.4,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 2346889,
+        "mean_slots": 4693.778,
+        "mean_wall": 53.8958604,
+        "arm_wall": 1667.753,
+        "mean_gen": 811.438
+      },
+      "is:8:1:4:self_certainty": {
+        "n": 500,
+        "c": 448,
+        "acc": 89.6,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 5097947,
+        "mean_slots": 10195.894,
+        "mean_wall": 176.858684,
+        "arm_wall": 4115.754,
+        "mean_gen": 757.174
+      },
+      "is:8:1:4:vote": {
+        "n": 500,
+        "c": 455,
+        "acc": 91.0,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 8977893,
+        "mean_slots": 17955.786,
+        "mean_wall": 414.6757648,
+        "arm_wall": 9332.705,
+        "mean_gen": 852.124
+      },
+      "is:8:1:4:oracle": {
+        "n": 500,
+        "c": 470,
+        "acc": 94.0,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 4513727,
+        "mean_slots": 9027.454,
+        "mean_wall": 155.786339,
+        "arm_wall": 3946.596,
+        "mean_gen": 890.772
+      },
+      "is:8:1:4:neural": {
+        "n": 500,
+        "c": 441,
+        "acc": 88.2,
+        "cap": 0,
+        "cap_pct": 0.0,
+        "total_slots": 4955767,
+        "mean_slots": 9911.534,
+        "mean_wall": 84.3989522,
+        "arm_wall": 7211.136,
+        "mean_gen": 884.848
+      }
+    },
+    "exp7": {
+      "0.25": {
+        "base": {
+          "n": 198,
+          "c": 92,
+          "acc": 46.464646464646464,
+          "cap": 1,
+          "cap_pct": 0.5050505050505051,
+          "total_slots": 410903,
+          "mean_slots": 2075.2676767676767,
+          "mean_wall": 39.24383484848485,
+          "arm_wall": 771.283,
+          "mean_gen": 1812.0454545454545
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 198,
+          "c": 102,
+          "acc": 51.515151515151516,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3435964,
+          "mean_slots": 17353.353535353537,
+          "mean_wall": 357.6038444444444,
+          "arm_wall": 2674.103,
+          "mean_gen": 1246.621212121212
+        }
+      },
+      "0.50": {
+        "base": {
+          "n": 198,
+          "c": 97,
+          "acc": 48.98989898989899,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 356336,
+          "mean_slots": 1799.6767676767677,
+          "mean_wall": 31.238717676767674,
+          "arm_wall": 273.963,
+          "mean_gen": 1536.4545454545455
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 198,
+          "c": 97,
+          "acc": 48.98989898989899,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3373996,
+          "mean_slots": 17040.383838383837,
+          "mean_wall": 322.2195303030303,
+          "arm_wall": 2826.364,
+          "mean_gen": 1176.0959595959596
+        }
+      },
+      "0.70": {
+        "base": {
+          "n": 198,
+          "c": 102,
+          "acc": 51.515151515151516,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 347934,
+          "mean_slots": 1757.2424242424242,
+          "mean_wall": 28.55999848484849,
+          "arm_wall": 243.675,
+          "mean_gen": 1494.020202020202
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 198,
+          "c": 104,
+          "acc": 52.525252525252526,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3334215,
+          "mean_slots": 16839.469696969696,
+          "mean_wall": 210.67479999999998,
+          "arm_wall": 2404.062,
+          "mean_gen": 1182.2626262626263
+        }
+      },
+      "0.90": {
+        "base": {
+          "n": 198,
+          "c": 100,
+          "acc": 50.505050505050505,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 360749,
+          "mean_slots": 1821.9646464646464,
+          "mean_wall": 30.001923232323232,
+          "arm_wall": 275.751,
+          "mean_gen": 1558.7424242424242
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 198,
+          "c": 106,
+          "acc": 53.535353535353536,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3449395,
+          "mean_slots": 17421.18686868687,
+          "mean_wall": 215.13496363636366,
+          "arm_wall": 1834.412,
+          "mean_gen": 1217.020202020202
+        }
+      },
+      "1.20": {
+        "base": {
+          "n": 198,
+          "c": 96,
+          "acc": 48.484848484848484,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 372420,
+          "mean_slots": 1880.909090909091,
+          "mean_wall": 33.13828636363636,
+          "arm_wall": 295.49,
+          "mean_gen": 1617.6868686868686
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 198,
+          "c": 112,
+          "acc": 56.56565656565657,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3682723,
+          "mean_slots": 18599.61111111111,
+          "mean_wall": 279.30088282828285,
+          "arm_wall": 2181.45,
+          "mean_gen": 1249.2777777777778
+        }
+      }
+    },
+    "exp8": {
+      "512": {
+        "humanevalplus": {
+          "base": {
+            "n": 164,
+            "c": 130,
+            "acc": 79.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 61209,
+            "mean_slots": 373.2256097560976,
+            "mean_wall": 3.1478432926829267,
+            "arm_wall": 22.273,
+            "mean_gen": 202.0060975609756
+          },
+          "beam:4": {
+            "n": 164,
+            "c": 111,
+            "acc": 67.6829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 241924,
+            "mean_slots": 1475.1463414634147,
+            "mean_wall": 113.53808719512195,
+            "arm_wall": 426.95,
+            "mean_gen": 197.5670731707317
+          },
+          "bon:8:self_certainty": {
+            "n": 164,
+            "c": 130,
+            "acc": 79.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 311077,
+            "mean_slots": 1896.810975609756,
+            "mean_wall": 9.076568292682927,
+            "arm_wall": 53.702,
+            "mean_gen": 202.84756097560975
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 164,
+            "c": 126,
+            "acc": 76.82926829268293,
+            "cap": 2,
+            "cap_pct": 1.2195121951219512,
+            "total_slots": 439224,
+            "mean_slots": 2678.1951219512193,
+            "mean_wall": 14.580114634146343,
+            "arm_wall": 85.881,
+            "mean_gen": 200.9939024390244
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 164,
+            "c": 127,
+            "acc": 77.4390243902439,
+            "cap": 1,
+            "cap_pct": 0.6097560975609756,
+            "total_slots": 437939,
+            "mean_slots": 2670.359756097561,
+            "mean_wall": 13.206975609756098,
+            "arm_wall": 89.017,
+            "mean_gen": 204.0670731707317
+          }
+        },
+        "livecodebench": {
+          "base": {
+            "n": 100,
+            "c": 26,
+            "acc": 26.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 84918,
+            "mean_slots": 849.18,
+            "mean_wall": 5.321367,
+            "arm_wall": 40.833,
+            "mean_gen": 314.85
+          },
+          "beam:4": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 326432,
+            "mean_slots": 3264.32,
+            "mean_wall": 190.976382,
+            "arm_wall": 462.669,
+            "mean_gen": 281.75
+          },
+          "bon:8:self_certainty": {
+            "n": 100,
+            "c": 28,
+            "acc": 28.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 271180,
+            "mean_slots": 2711.8,
+            "mean_wall": 15.625656,
+            "arm_wall": 72.335,
+            "mean_gen": 271.72
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 100,
+            "c": 28,
+            "acc": 28.0,
+            "cap": 10,
+            "cap_pct": 10.0,
+            "total_slots": 495613,
+            "mean_slots": 4956.13,
+            "mean_wall": 36.347202,
+            "arm_wall": 132.431,
+            "mean_gen": 259.0
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 5,
+            "cap_pct": 5.0,
+            "total_slots": 449569,
+            "mean_slots": 4495.69,
+            "mean_wall": 25.685273000000002,
+            "arm_wall": 118.546,
+            "mean_gen": 266.56
+          }
+        },
+        "math500": {
+          "base": {
+            "n": 500,
+            "c": 235,
+            "acc": 47.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 266387,
+            "mean_slots": 532.774,
+            "mean_wall": 5.8479452,
+            "arm_wall": 105.531,
+            "mean_gen": 435.616
+          },
+          "beam:4": {
+            "n": 500,
+            "c": 241,
+            "acc": 48.2,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1056460,
+            "mean_slots": 2112.92,
+            "mean_wall": 217.99308100000002,
+            "arm_wall": 2323.238,
+            "mean_gen": 431.072
+          },
+          "bon:8:self_certainty": {
+            "n": 500,
+            "c": 251,
+            "acc": 50.2,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1906584,
+            "mean_slots": 3813.168,
+            "mean_wall": 19.284757600000002,
+            "arm_wall": 310.317,
+            "mean_gen": 424.992
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 500,
+            "c": 268,
+            "acc": 53.6,
+            "cap": 245,
+            "cap_pct": 49.0,
+            "total_slots": 4303064,
+            "mean_slots": 8606.128,
+            "mean_wall": 46.8764826,
+            "arm_wall": 747.487,
+            "mean_gen": 423.428
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 500,
+            "c": 286,
+            "acc": 57.2,
+            "cap": 218,
+            "cap_pct": 43.6,
+            "total_slots": 2984880,
+            "mean_slots": 5969.76,
+            "mean_wall": 32.0121118,
+            "arm_wall": 585.308,
+            "mean_gen": 422.518
+          }
+        }
+      },
+      "1024": {
+        "humanevalplus": {
+          "base": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 61520,
+            "mean_slots": 375.1219512195122,
+            "mean_wall": 3.332489024390244,
+            "arm_wall": 23.434,
+            "mean_gen": 203.90243902439025
+          },
+          "beam:4": {
+            "n": 164,
+            "c": 112,
+            "acc": 68.29268292682927,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 242900,
+            "mean_slots": 1481.0975609756097,
+            "mean_wall": 84.69881097560976,
+            "arm_wall": 447.969,
+            "mean_gen": 199.0548780487805
+          },
+          "bon:8:self_certainty": {
+            "n": 164,
+            "c": 128,
+            "acc": 78.04878048780488,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 314422,
+            "mean_slots": 1917.2073170731708,
+            "mean_wall": 9.501006097560975,
+            "arm_wall": 57.759,
+            "mean_gen": 203.66463414634146
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 164,
+            "c": 130,
+            "acc": 79.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 440966,
+            "mean_slots": 2688.817073170732,
+            "mean_wall": 14.929639634146342,
+            "arm_wall": 102.972,
+            "mean_gen": 203.3109756097561
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 448043,
+            "mean_slots": 2731.9695121951218,
+            "mean_wall": 13.512892073170732,
+            "arm_wall": 112.575,
+            "mean_gen": 204.07926829268294
+          }
+        },
+        "livecodebench": {
+          "base": {
+            "n": 100,
+            "c": 26,
+            "acc": 26.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 90705,
+            "mean_slots": 907.05,
+            "mean_wall": 6.249256,
+            "arm_wall": 42.214,
+            "mean_gen": 372.72
+          },
+          "beam:4": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 342192,
+            "mean_slots": 3421.92,
+            "mean_wall": 148.96624599999998,
+            "arm_wall": 537.981,
+            "mean_gen": 321.15
+          },
+          "bon:8:self_certainty": {
+            "n": 100,
+            "c": 29,
+            "acc": 29.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 337130,
+            "mean_slots": 3371.3,
+            "mean_wall": 20.712754,
+            "arm_wall": 88.511,
+            "mean_gen": 295.84
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 100,
+            "c": 30,
+            "acc": 30.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 269398,
+            "mean_slots": 2693.98,
+            "mean_wall": 46.748087999999996,
+            "arm_wall": 185.872,
+            "mean_gen": 271.27
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 100,
+            "c": 26,
+            "acc": 26.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 552469,
+            "mean_slots": 5524.69,
+            "mean_wall": 34.137951,
+            "arm_wall": 154.331,
+            "mean_gen": 277.25
+          }
+        },
+        "math500": {
+          "base": {
+            "n": 500,
+            "c": 362,
+            "acc": 72.4,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 363507,
+            "mean_slots": 727.014,
+            "mean_wall": 8.733422000000001,
+            "arm_wall": 144.012,
+            "mean_gen": 629.856
+          },
+          "beam:4": {
+            "n": 500,
+            "c": 354,
+            "acc": 70.8,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1420104,
+            "mean_slots": 2840.208,
+            "mean_wall": 230.1093928,
+            "arm_wall": 3530.223,
+            "mean_gen": 612.894
+          },
+          "bon:8:self_certainty": {
+            "n": 500,
+            "c": 378,
+            "acc": 75.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 2665248,
+            "mean_slots": 5330.496,
+            "mean_wall": 29.2973078,
+            "arm_wall": 474.515,
+            "mean_gen": 593.166
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 500,
+            "c": 383,
+            "acc": 76.6,
+            "cap": 97,
+            "cap_pct": 19.4,
+            "total_slots": 5694833,
+            "mean_slots": 11389.666,
+            "mean_wall": 75.06668880000001,
+            "arm_wall": 1204.521,
+            "mean_gen": 582.984
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 500,
+            "c": 398,
+            "acc": 79.6,
+            "cap": 63,
+            "cap_pct": 12.6,
+            "total_slots": 4179839,
+            "mean_slots": 8359.678,
+            "mean_wall": 49.554559399999995,
+            "arm_wall": 907.286,
+            "mean_gen": 583.816
+          }
+        }
+      },
+      "2048": {
+        "humanevalplus": {
+          "base": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 61556,
+            "mean_slots": 375.3414634146341,
+            "mean_wall": 3.1826823170731706,
+            "arm_wall": 22.397,
+            "mean_gen": 204.1219512195122
+          },
+          "beam:4": {
+            "n": 164,
+            "c": 112,
+            "acc": 68.29268292682927,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 242144,
+            "mean_slots": 1476.4878048780488,
+            "mean_wall": 112.44163780487804,
+            "arm_wall": 427.298,
+            "mean_gen": 197.90243902439025
+          },
+          "bon:8:self_certainty": {
+            "n": 164,
+            "c": 129,
+            "acc": 78.65853658536585,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 316190,
+            "mean_slots": 1927.9878048780488,
+            "mean_wall": 9.217965853658537,
+            "arm_wall": 67.49,
+            "mean_gen": 203.3231707317073
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 164,
+            "c": 129,
+            "acc": 78.65853658536585,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 308606,
+            "mean_slots": 1881.7439024390244,
+            "mean_wall": 9.82577987804878,
+            "arm_wall": 71.096,
+            "mean_gen": 200.67073170731706
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 164,
+            "c": 130,
+            "acc": 79.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 336199,
+            "mean_slots": 2049.993902439024,
+            "mean_wall": 9.378681707317075,
+            "arm_wall": 63.058,
+            "mean_gen": 205.7621951219512
+          }
+        },
+        "livecodebench": {
+          "base": {
+            "n": 100,
+            "c": 28,
+            "acc": 28.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 99981,
+            "mean_slots": 999.81,
+            "mean_wall": 7.6265909999999995,
+            "arm_wall": 44.786,
+            "mean_gen": 465.48
+          },
+          "beam:4": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 345628,
+            "mean_slots": 3456.28,
+            "mean_wall": 205.882199,
+            "arm_wall": 553.123,
+            "mean_gen": 329.74
+          },
+          "bon:8:self_certainty": {
+            "n": 100,
+            "c": 30,
+            "acc": 30.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 380208,
+            "mean_slots": 3802.08,
+            "mean_wall": 25.035162999999997,
+            "arm_wall": 104.753,
+            "mean_gen": 297.35
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 100,
+            "c": 28,
+            "acc": 28.0,
+            "cap": 1,
+            "cap_pct": 1.0,
+            "total_slots": 217999,
+            "mean_slots": 2179.99,
+            "mean_wall": 36.350077,
+            "arm_wall": 183.253,
+            "mean_gen": 303.34
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 100,
+            "c": 26,
+            "acc": 26.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 431434,
+            "mean_slots": 4314.34,
+            "mean_wall": 24.852081,
+            "arm_wall": 145.847,
+            "mean_gen": 306.44
+          }
+        },
+        "math500": {
+          "base": {
+            "n": 500,
+            "c": 412,
+            "acc": 82.4,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 436464,
+            "mean_slots": 872.928,
+            "mean_wall": 11.461686,
+            "arm_wall": 194.761,
+            "mean_gen": 775.77
+          },
+          "beam:4": {
+            "n": 500,
+            "c": 398,
+            "acc": 79.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 1730876,
+            "mean_slots": 3461.752,
+            "mean_wall": 409.48643119999997,
+            "arm_wall": 4503.294,
+            "mean_gen": 768.28
+          },
+          "bon:8:self_certainty": {
+            "n": 500,
+            "c": 426,
+            "acc": 85.2,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 3272599,
+            "mean_slots": 6545.198,
+            "mean_wall": 41.112505,
+            "arm_wall": 674.281,
+            "mean_gen": 708.118
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 500,
+            "c": 424,
+            "acc": 84.8,
+            "cap": 34,
+            "cap_pct": 6.8,
+            "total_slots": 5463367,
+            "mean_slots": 10926.734,
+            "mean_wall": 94.3612704,
+            "arm_wall": 1550.212,
+            "mean_gen": 697.762
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 500,
+            "c": 434,
+            "acc": 86.8,
+            "cap": 12,
+            "cap_pct": 2.4,
+            "total_slots": 3790931,
+            "mean_slots": 7581.862,
+            "mean_wall": 51.656142800000005,
+            "arm_wall": 966.458,
+            "mean_gen": 689.598
+          }
+        }
+      },
+      "Uncapped": {
+        "humanevalplus": {
+          "base": {
+            "n": 164,
+            "c": 131,
+            "acc": 79.8780487804878,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 61520,
+            "mean_slots": 375.1219512195122,
+            "mean_wall": 3.332489024390244,
+            "arm_wall": 23.434,
+            "mean_gen": 203.90243902439025
+          },
+          "beam:4": {
+            "n": 164,
+            "c": 112,
+            "acc": 68.29268292682927,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 242900,
+            "mean_slots": 1481.0975609756097,
+            "mean_wall": 84.69881097560976,
+            "arm_wall": 447.969,
+            "mean_gen": 199.0548780487805
+          },
+          "bon:8:self_certainty": {
+            "n": 164,
+            "c": 128,
+            "acc": 78.04878048780488,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 314422,
+            "mean_slots": 1917.2073170731708,
+            "mean_wall": 9.501006097560975,
+            "arm_wall": 57.759,
+            "mean_gen": 203.66463414634146
+          },
+          "is:8:2:4:self_certainty": {
+            "n": 164,
+            "c": 130,
+            "acc": 79.26829268292683,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 440966,
+            "mean_slots": 2688.817073170732,
+            "mean_wall": 14.929639634146342,
+            "arm_wall": 102.972,
+            "mean_gen": 203.3109756097561
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 164,
+            "c": 127,
+            "acc": 77.4390243902439,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 338688,
+            "mean_slots": 2065.170731707317,
+            "mean_wall": 9.681356707317073,
+            "arm_wall": 99.059,
+            "mean_gen": 205.15853658536585
+          }
+        },
+        "livecodebench": {
+          "base": {
+            "n": 100,
+            "c": 30,
+            "acc": 30.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 104663,
+            "mean_slots": 1046.63,
+            "mean_wall": 9.177295,
+            "arm_wall": 82.951,
+            "mean_gen": 512.3
+          },
+          "beam:4": {
+            "n": 100,
+            "c": 27,
+            "acc": 27.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 341368,
+            "mean_slots": 3413.68,
+            "mean_wall": 134.337341,
+            "arm_wall": 532.031,
+            "mean_gen": 319.09
+          },
+          "bon:8:self_certainty": {
+            "n": 100,
+            "c": 30,
+            "acc": 30.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 434988,
+            "mean_slots": 4349.88,
+            "mean_wall": 28.941094,
+            "arm_wall": 140.923,
+            "mean_gen": 296.53
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 100,
+            "c": 25,
+            "acc": 25.0,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 457930,
+            "mean_slots": 4579.3,
+            "mean_wall": 30.972366,
+            "arm_wall": 191.459,
+            "mean_gen": 290.97
+          }
+        },
+        "math500": {
+          "base": {
+            "n": 500,
+            "c": 417,
+            "acc": 83.4,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 520267,
+            "mean_slots": 1040.534,
+            "mean_wall": 19.423,
+            "arm_wall": 422.658,
+            "mean_gen": 943.376
+          },
+          "beam:4": {
+            "n": 500,
+            "c": 423,
+            "acc": 84.6,
+            "cap": 8,
+            "cap_pct": 1.6,
+            "total_slots": 2128032,
+            "mean_slots": 4256.064,
+            "mean_wall": 337.48964140000004,
+            "arm_wall": 1665.469,
+            "mean_gen": 966.858
+          },
+          "bon:8:self_certainty": {
+            "n": 500,
+            "c": 433,
+            "acc": 86.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 4087333,
+            "mean_slots": 8174.666,
+            "mean_wall": 153.5175504,
+            "arm_wall": 3455.044,
+            "mean_gen": 752.702
+          },
+          "is:8:1:4:self_certainty": {
+            "n": 500,
+            "c": 448,
+            "acc": 89.6,
+            "cap": 0,
+            "cap_pct": 0.0,
+            "total_slots": 5097947,
+            "mean_slots": 10195.894,
+            "mean_wall": 176.858684,
+            "arm_wall": 4115.754,
+            "mean_gen": 757.174
+          }
+        }
+      }
+    },
+    "exp9_summary_keys": [
+      "uncapped_ab_dsr1_15b_math200.jsonl",
+      "v5_dsr1_15b_math200_dual.jsonl",
+      "uncapped_ab_dsr1_15b_c1_math10.jsonl",
+      "v5_dsr1_15b_c1_math10.jsonl",
+      "v4_qwen3_8b_fp8_math150_dual.jsonl",
+      "main38d_qwen3_8b_fp8_math150_dual.jsonl",
+      "v4_qwen3_8b_fp8_c1_math10.jsonl",
+      "main38d_qwen3_8b_fp8_c1_math10.jsonl",
+      "v4_qwen3_8b_fp8_lcb100_dual.jsonl",
+      "main38d_qwen3_8b_fp8_lcb100_dual.jsonl",
+      "v4_qwen3_8b_fp8_gpqa198_dual.jsonl",
+      "main38d_qwen3_8b_fp8_gpqa198_dual.jsonl"
+    ],
+    "exp10_preview": {
+      "uncap_exp10_qwen38_27b_medium_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "c": 33,
+          "acc": 44.0,
+          "cap": 13,
+          "cap_pct": 17.333333333333332,
+          "total_slots": 1485602,
+          "mean_slots": 19808.02666666667,
+          "mean_wall": 1003.2748453333334,
+          "arm_wall": 0.001,
+          "mean_gen": 19682.68
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "c": 37,
+          "acc": 49.333333333333336,
+          "cap": 11,
+          "cap_pct": 14.666666666666666,
+          "total_slots": 4422349,
+          "mean_slots": 58964.653333333335,
+          "mean_wall": 2170.182502666667,
+          "arm_wall": 0.001,
+          "mean_gen": 18843.36
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "c": 36,
+          "acc": 48.0,
+          "cap": 3,
+          "cap_pct": 4.0,
+          "total_slots": 7727619,
+          "mean_slots": 103034.92,
+          "mean_wall": 3666.311481333333,
+          "arm_wall": 0.001,
+          "mean_gen": 17521.02666666667
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 11,
+          "c": 7,
+          "acc": 63.63636363636363,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1839947,
+          "mean_slots": 167267.9090909091,
+          "mean_wall": 3093.8979090909093,
+          "arm_wall": 0.0,
+          "mean_gen": 13638.09090909091
+        }
+      },
+      "uncap_exp10_qwen38_27b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "c": 48,
+          "acc": 80.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 323158,
+          "mean_slots": 5385.966666666666,
+          "mean_wall": 222.65544,
+          "arm_wall": 1407.085,
+          "mean_gen": 5208.916666666667
+        },
+        "bon:8:self_certainty": {
+          "n": 12,
+          "c": 10,
+          "acc": 83.33333333333333,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 420723,
+          "mean_slots": 35060.25,
+          "mean_wall": 680.7267666666667,
+          "arm_wall": 0.0,
+          "mean_gen": 3239.0
+        }
+      },
+      "uncap_exp10_qwen38_27b_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "c": 30,
+          "acc": 40.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 492904,
+          "mean_slots": 6572.053333333333,
+          "mean_wall": 284.0369626666667,
+          "arm_wall": 0.001,
+          "mean_gen": 6444.706666666667
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "c": 31,
+          "acc": 41.333333333333336,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1409653,
+          "mean_slots": 18795.373333333333,
+          "mean_wall": 503.35802399999994,
+          "arm_wall": 0.001,
+          "mean_gen": 6231.026666666667
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "c": 35,
+          "acc": 46.666666666666664,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2717249,
+          "mean_slots": 36229.986666666664,
+          "mean_wall": 675.246608,
+          "arm_wall": 0.001,
+          "mean_gen": 6108.666666666667
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 75,
+          "c": 34,
+          "acc": 45.333333333333336,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 6461067,
+          "mean_slots": 86147.56,
+          "mean_wall": 1395.4066786666667,
+          "arm_wall": 0.001,
+          "mean_gen": 5800.8133333333335
+        },
+        "is:16:1:4:self_certainty": {
+          "n": 1,
+          "c": 1,
+          "acc": 100.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 23249,
+          "mean_slots": 23249.0,
+          "mean_wall": 107.4143,
+          "arm_wall": 0.0,
+          "mean_gen": 668.0
+        },
+        "bon:8:self_certainty": {
+          "n": 75,
+          "c": 29,
+          "acc": 38.666666666666664,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 4077611,
+          "mean_slots": 54368.14666666667,
+          "mean_wall": 916.4248799999999,
+          "arm_wall": 0.001,
+          "mean_gen": 6251.733333333334
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_med8k_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "c": 31,
+          "acc": 51.666666666666664,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 542212,
+          "mean_slots": 9036.866666666667,
+          "mean_wall": 164.72811666666666,
+          "arm_wall": 1288.692,
+          "mean_gen": 8840.483333333334
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "c": 32,
+          "acc": 53.333333333333336,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1316280,
+          "mean_slots": 21938.0,
+          "mean_wall": 316.3265616666667,
+          "arm_wall": 2464.062,
+          "mean_gen": 8638.666666666666
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "c": 40,
+          "acc": 66.66666666666667,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2702326,
+          "mean_slots": 45038.76666666667,
+          "mean_wall": 459.31498666666664,
+          "arm_wall": 3561.697,
+          "mean_gen": 8729.5
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 57,
+          "c": 42,
+          "acc": 73.6842105263158,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 6902698,
+          "mean_slots": 121099.9649122807,
+          "mean_wall": 986.9803947368421,
+          "arm_wall": 0.0,
+          "mean_gen": 8605.421052631578
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "c": 16,
+          "acc": 26.666666666666668,
+          "cap": 1,
+          "cap_pct": 1.6666666666666667,
+          "total_slots": 210027,
+          "mean_slots": 3500.45,
+          "mean_wall": 76.18302333333332,
+          "arm_wall": 525.09,
+          "mean_gen": 3326.016666666667
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "c": 18,
+          "acc": 30.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 537019,
+          "mean_slots": 8950.316666666668,
+          "mean_wall": 185.08435833333334,
+          "arm_wall": 859.708,
+          "mean_gen": 2691.5333333333333
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "c": 16,
+          "acc": 26.666666666666668,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1061128,
+          "mean_slots": 17685.466666666667,
+          "mean_wall": 287.56510999999995,
+          "arm_wall": 1237.467,
+          "mean_gen": 2911.383333333333
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "c": 15,
+          "acc": 25.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 2406128,
+          "mean_slots": 40102.13333333333,
+          "mean_wall": 643.1654083333334,
+          "arm_wall": 2232.682,
+          "mean_gen": 2374.4333333333334
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "c": 21,
+          "acc": 35.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1742581,
+          "mean_slots": 29043.016666666666,
+          "mean_wall": 469.40328500000004,
+          "arm_wall": 1635.727,
+          "mean_gen": 2966.75
+        }
+      },
+      "uncap_exp10_qwen3_8b_high_uncap_aime2425.jsonl": {
+        "base": {
+          "n": 8,
+          "c": 8,
+          "acc": 100.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 65550,
+          "mean_slots": 8193.75,
+          "mean_wall": 155.8677,
+          "arm_wall": 0.0,
+          "mean_gen": 8088.0
+        }
+      },
+      "uncap_exp10_qwen3_8b_med8k_aime2425.jsonl": {
+        "base": {
+          "n": 50,
+          "c": 27,
+          "acc": 54.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 442320,
+          "mean_slots": 8846.4,
+          "mean_wall": 173.53738399999997,
+          "arm_wall": 0.0,
+          "mean_gen": 8662.3
+        }
+      },
+      "uncap_exp10_qwen3_8b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "c": 16,
+          "acc": 26.666666666666668,
+          "cap": 1,
+          "cap_pct": 1.6666666666666667,
+          "total_slots": 251101,
+          "mean_slots": 4185.016666666666,
+          "mean_wall": 77.24249833333333,
+          "arm_wall": 743.273,
+          "mean_gen": 4010.5833333333335
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_low_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "c": 28,
+          "acc": 37.333333333333336,
+          "cap": 19,
+          "cap_pct": 25.333333333333332,
+          "total_slots": 1291370,
+          "mean_slots": 17218.266666666666,
+          "mean_wall": 237.08177733333335,
+          "arm_wall": 1978.941,
+          "mean_gen": 17080.92
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 61,
+          "c": 28,
+          "acc": 45.90163934426229,
+          "cap": 6,
+          "cap_pct": 9.836065573770492,
+          "total_slots": 2210261,
+          "mean_slots": 36233.7868852459,
+          "mean_wall": 352.67022786885246,
+          "arm_wall": 0.0,
+          "mean_gen": 12206.180327868853
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "c": 13,
+          "acc": 17.333333333333332,
+          "cap": 2,
+          "cap_pct": 2.6666666666666665,
+          "total_slots": 383218,
+          "mean_slots": 5109.573333333334,
+          "mean_wall": 86.029224,
+          "arm_wall": 0.001,
+          "mean_gen": 4971.2266666666665
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "c": 24,
+          "acc": 32.0,
+          "cap": 1,
+          "cap_pct": 1.3333333333333333,
+          "total_slots": 1055016,
+          "mean_slots": 14066.88,
+          "mean_wall": 225.22155066666667,
+          "arm_wall": 0.001,
+          "mean_gen": 5753.533333333334
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "c": 21,
+          "acc": 28.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1640236,
+          "mean_slots": 21869.81333333333,
+          "mean_wall": 273.6338293333333,
+          "arm_wall": 0.001,
+          "mean_gen": 4824.84
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 75,
+          "c": 19,
+          "acc": 25.333333333333332,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 4646240,
+          "mean_slots": 61949.86666666667,
+          "mean_wall": 774.7092226666667,
+          "arm_wall": 0.001,
+          "mean_gen": 6711.133333333333
+        },
+        "bon:8:self_certainty": {
+          "n": 75,
+          "c": 25,
+          "acc": 33.333333333333336,
+          "cap": 5,
+          "cap_pct": 6.666666666666667,
+          "total_slots": 2394959,
+          "mean_slots": 31932.786666666667,
+          "mean_wall": 383.56523466666664,
+          "arm_wall": 1455.108,
+          "mean_gen": 8732.226666666667
+        },
+        "is:2:1:2:consilience": {
+          "n": 75,
+          "c": 12,
+          "acc": 16.0,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 705846,
+          "mean_slots": 9411.28,
+          "mean_wall": 139.69751333333335,
+          "arm_wall": 837.684,
+          "mean_gen": 2592.68
+        },
+        "is:4:1:2:consilience": {
+          "n": 75,
+          "c": 19,
+          "acc": 25.333333333333332,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 1345039,
+          "mean_slots": 17933.853333333333,
+          "mean_wall": 229.96408933333333,
+          "arm_wall": 1091.741,
+          "mean_gen": 2481.133333333333
+        },
+        "is:8:1:4:consilience": {
+          "n": 75,
+          "c": 17,
+          "acc": 22.666666666666668,
+          "cap": 0,
+          "cap_pct": 0.0,
+          "total_slots": 3693480,
+          "mean_slots": 49246.4,
+          "mean_wall": 610.0382173333334,
+          "arm_wall": 2618.666,
+          "mean_gen": 3626.5066666666667
+        },
+        "bon:8:consilience": {
+          "n": 75,
+          "c": 15,
+          "acc": 20.0,
+          "cap": 1,
+          "cap_pct": 1.3333333333333333,
+          "total_slots": 2332200,
+          "mean_slots": 31096.0,
+          "mean_wall": 363.24104266666666,
+          "arm_wall": 1516.667,
+          "mean_gen": 3052.133333333333
+        }
+      }
+    }
+  },
+  "deep_analytics": {
+    "math500_difficulty_strata": [
+      {
+        "key": "easy_le512",
+        "label": "Easy\n(Base ≤ 512 tok)",
+        "n": 215,
+        "base": {
+          "c": 211,
+          "acc": 98.14,
+          "rel_slots": 1.0
+        },
+        "bon8": {
+          "c": 211,
+          "acc": 98.14,
+          "rel_slots": 7.88
+        },
+        "bon16": {
+          "c": 213,
+          "acc": 99.07,
+          "rel_slots": 15.8
+        },
+        "is81": {
+          "c": 213,
+          "acc": 99.07,
+          "rel_slots": 7.93
+        },
+        "is84": {
+          "c": 213,
+          "acc": 99.07,
+          "rel_slots": 7.93
+        }
+      },
+      {
+        "key": "med_513_1024",
+        "label": "Medium\n(513–1,024 tok)",
+        "n": 156,
+        "base": {
+          "c": 137,
+          "acc": 87.82,
+          "rel_slots": 1.0
+        },
+        "bon8": {
+          "c": 138,
+          "acc": 88.46,
+          "rel_slots": 7.62
+        },
+        "bon16": {
+          "c": 133,
+          "acc": 85.26,
+          "rel_slots": 15.38
+        },
+        "is81": {
+          "c": 139,
+          "acc": 89.1,
+          "rel_slots": 7.52
+        },
+        "is84": {
+          "c": 139,
+          "acc": 89.1,
+          "rel_slots": 7.97
+        }
+      },
+      {
+        "key": "hard_gt1024",
+        "label": "Hard / Long\n(Base > 1,024 tok)",
+        "n": 129,
+        "base": {
+          "c": 69,
+          "acc": 53.49,
+          "rel_slots": 1.0
+        },
+        "bon8": {
+          "c": 84,
+          "acc": 65.12,
+          "rel_slots": 7.95
+        },
+        "bon16": {
+          "c": 89,
+          "acc": 68.99,
+          "rel_slots": 16.19
+        },
+        "is81": {
+          "c": 86,
+          "acc": 66.67,
+          "rel_slots": 7.85
+        },
+        "is84": {
+          "c": 96,
+          "acc": 74.42,
+          "rel_slots": 11.11
+        }
+      },
+      {
+        "key": "multistage_triggered",
+        "label": "Multi-Stage\nTriggered (≥2 stg)",
+        "n": 107,
+        "base": {
+          "c": 52,
+          "acc": 48.6,
+          "rel_slots": 1.0
+        },
+        "bon8": {
+          "c": 65,
+          "acc": 60.75,
+          "rel_slots": 8.44
+        },
+        "bon16": {
+          "c": 74,
+          "acc": 69.16,
+          "rel_slots": 17.11
+        },
+        "is81": {
+          "c": 68,
+          "acc": 63.55,
+          "rel_slots": 8.32
+        },
+        "is84": {
+          "c": 77,
+          "acc": 71.96,
+          "rel_slots": 12.4
+        }
+      }
+    ],
+    "math500_seven_subjects": [
+      {
+        "subject": "intermediate_algebra",
+        "label": "Interm. Algebra (n=97)",
+        "n": 97,
+        "base": 69.07,
+        "bon8": 76.29,
+        "bon16": 82.47,
+        "is84": 82.47,
+        "delta_is_vs_base": 13.4,
+        "delta_bon16_vs_base": 13.4,
+        "delta_is_vs_bon16": 0.0
+      },
+      {
+        "subject": "precalculus",
+        "label": "Precalculus (n=56)",
+        "n": 56,
+        "base": 73.21,
+        "bon8": 85.71,
+        "bon16": 82.14,
+        "is84": 82.14,
+        "delta_is_vs_base": 8.93,
+        "delta_bon16_vs_base": 8.93,
+        "delta_is_vs_bon16": 0.0
+      },
+      {
+        "subject": "counting_and_probability",
+        "label": "Counting & Prob. (n=38)",
+        "n": 38,
+        "base": 78.95,
+        "bon8": 81.58,
+        "bon16": 81.58,
+        "is84": 84.21,
+        "delta_is_vs_base": 5.26,
+        "delta_bon16_vs_base": 2.63,
+        "delta_is_vs_bon16": 2.63
+      },
+      {
+        "subject": "geometry",
+        "label": "Geometry (n=41)",
+        "n": 41,
+        "base": 80.49,
+        "bon8": 73.17,
+        "bon16": 73.17,
+        "is84": 80.49,
+        "delta_is_vs_base": 0.0,
+        "delta_bon16_vs_base": -7.32,
+        "delta_is_vs_bon16": 7.32
+      },
+      {
+        "subject": "number_theory",
+        "label": "Number Theory (n=62)",
+        "n": 62,
+        "base": 88.71,
+        "bon8": 91.94,
+        "bon16": 87.1,
+        "is84": 91.94,
+        "delta_is_vs_base": 3.23,
+        "delta_bon16_vs_base": -1.61,
+        "delta_is_vs_bon16": 4.84
+      },
+      {
+        "subject": "prealgebra",
+        "label": "Prealgebra (n=82)",
+        "n": 82,
+        "base": 89.02,
+        "bon8": 86.59,
+        "bon16": 90.24,
+        "is84": 93.9,
+        "delta_is_vs_base": 4.88,
+        "delta_bon16_vs_base": 1.22,
+        "delta_is_vs_bon16": 3.66
+      },
+      {
+        "subject": "algebra",
+        "label": "Algebra (n=124)",
+        "n": 124,
+        "base": 95.16,
+        "bon8": 98.39,
+        "bon16": 96.77,
+        "is84": 99.19,
+        "delta_is_vs_base": 4.03,
+        "delta_bon16_vs_base": 1.61,
+        "delta_is_vs_bon16": 2.42
+      }
+    ],
+    "exp6a_math500_bonk_vs_is": {
+      "k": [
+        1,
+        2,
+        4,
+        8,
+        16
+      ],
+      "pass_at_k": [
+        84.2,
+        90.8,
+        93.4,
+        95.6,
+        96.6
+      ],
+      "self_certainty": [
+        84.2,
+        87.0,
+        88.2,
+        87.6,
+        87.2
+      ],
+      "consilience": [
+        85.2,
+        86.8,
+        87.8,
+        86.8,
+        86.0
+      ],
+      "prm7b": [
+        84.2,
+        88.4,
+        89.0,
+        89.6,
+        89.6
+      ],
+      "vote": [
+        84.2,
+        84.2,
+        88.4,
+        89.8,
+        91.0
+      ]
+    },
+    "math500_tail_latency_and_parallel_eff": [
+      {
+        "label": "Base (1×)",
+        "arm": "base",
+        "acc": 83.4,
+        "mean_wall": 19.4,
+        "p50_wall": 11.7,
+        "p90_wall": 40.1,
+        "p95_wall": 59.9,
+        "rel_slots": 1.0,
+        "rel_wall": 1.0,
+        "parallel_eff": 1.0
+      },
+      {
+        "label": "IS (W=2, 4-stg)",
+        "arm": "is:2:1:4:self_certainty",
+        "acc": 88.6,
+        "mean_wall": 42.8,
+        "p50_wall": 14.9,
+        "p90_wall": 100.9,
+        "p95_wall": 193.6,
+        "rel_slots": 2.63,
+        "rel_wall": 2.2,
+        "parallel_eff": 1.19
+      },
+      {
+        "label": "IS (W=4, 2-stg)",
+        "arm": "is:4:1:2:self_certainty",
+        "acc": 87.4,
+        "mean_wall": 53.9,
+        "p50_wall": 22.6,
+        "p90_wall": 124.6,
+        "p95_wall": 212.6,
+        "rel_slots": 4.51,
+        "rel_wall": 2.77,
+        "parallel_eff": 1.63
+      },
+      {
+        "label": "BoN-8 (Self-Certainty)",
+        "arm": "bon:8:self_certainty",
+        "acc": 86.6,
+        "mean_wall": 153.5,
+        "p50_wall": 83.7,
+        "p90_wall": 379.1,
+        "p95_wall": 444.1,
+        "rel_slots": 7.86,
+        "rel_wall": 7.9,
+        "parallel_eff": 0.99
+      },
+      {
+        "label": "IS (W=8, 4-stg)",
+        "arm": "is:8:1:4:self_certainty",
+        "acc": 89.6,
+        "mean_wall": 176.9,
+        "p50_wall": 93.6,
+        "p90_wall": 349.8,
+        "p95_wall": 549.6,
+        "rel_slots": 9.8,
+        "rel_wall": 9.11,
+        "parallel_eff": 1.08
+      },
+      {
+        "label": "Beam-4",
+        "arm": "beam:4",
+        "acc": 84.6,
+        "mean_wall": 337.5,
+        "p50_wall": 203.2,
+        "p90_wall": 688.1,
+        "p95_wall": 1041.5,
+        "rel_slots": 4.09,
+        "rel_wall": 17.38,
+        "parallel_eff": 0.24
+      },
+      {
+        "label": "MH Power",
+        "arm": "mh_power:4.0:256:4",
+        "acc": 84.0,
+        "mean_wall": 274.5,
+        "p50_wall": 107.4,
+        "p90_wall": 695.8,
+        "p95_wall": 1142.5,
+        "rel_slots": 23.19,
+        "rel_wall": 14.13,
+        "parallel_eff": 1.64
+      },
+      {
+        "label": "BoN-16 (Self-Certainty)",
+        "arm": "bon:16:self_certainty",
+        "acc": 87.0,
+        "mean_wall": 345.4,
+        "p50_wall": 216.3,
+        "p90_wall": 600.6,
+        "p95_wall": 1180.0,
+        "rel_slots": 15.92,
+        "rel_wall": 17.78,
+        "parallel_eff": 0.9
+      }
+    ],
+    "exp2_t3_32k_long_cot_compression": [
+      {
+        "label": "Base\n(DS-R1-1.5B)",
+        "acc": 86.4,
+        "mean_gen": 4620.0,
+        "median_gen": 2756.0,
+        "p90_gen": 11915.0,
+        "color": "#6B7280"
+      },
+      {
+        "label": "BoN-8 +\nPRM-7B",
+        "acc": 87.8,
+        "mean_gen": 4123.0,
+        "median_gen": 2320.0,
+        "p90_gen": 11052.0,
+        "color": "#E69F00"
+      },
+      {
+        "label": "IS (W=4, 2-stg,\nConsilience)",
+        "acc": 88.2,
+        "mean_gen": 3796.0,
+        "median_gen": 2386.0,
+        "p90_gen": 8551.0,
+        "color": "#2CB593"
+      },
+      {
+        "label": "DeepScaleR\n(GRPO RL)",
+        "acc": 90.4,
+        "mean_gen": 3150.0,
+        "median_gen": 2058.0,
+        "p90_gen": 6785.0,
+        "color": "#3B82F6"
+      },
+      {
+        "label": "IS (W=8, 4-stg,\nConsilience)",
+        "acc": 90.8,
+        "mean_gen": 3361.0,
+        "median_gen": 2136.0,
+        "p90_gen": 7185.0,
+        "color": "#046C4E"
+      }
+    ],
+    "mcnemar_statistical_significance": [
+      {
+        "label": "Exp 2 T2 MATH-500\nIS (Consilience) vs. SimpleRL",
+        "n": 500,
+        "rescued": 70,
+        "regressed": 12,
+        "net": 58,
+        "ratio": 5.83,
+        "p_value": 4.1079115101301e-11
+      },
+      {
+        "label": "Exp 1A 1.7B (2,281q)\nIS (Self-Certainty) vs. Base",
+        "n": 2281,
+        "rescued": 192,
+        "regressed": 125,
+        "net": 67,
+        "ratio": 1.54,
+        "p_value": 0.00019958308653474888
+      },
+      {
+        "label": "MATH-500 (500q, 8B)\nIS (W=8,4s) vs. Base",
+        "n": 500,
+        "rescued": 46,
+        "regressed": 15,
+        "net": 31,
+        "ratio": 3.07,
+        "p_value": 8.837556327558754e-05
+      },
+      {
+        "label": "MATH-500 (500q, 8B)\nIS (W=2,4s) vs. Base",
+        "n": 500,
+        "rescued": 36,
+        "regressed": 10,
+        "net": 26,
+        "ratio": 3.6,
+        "p_value": 0.00015641720852954677
+      },
+      {
+        "label": "Exp 2 T3 32K (500q)\nIS (Consilience) vs. Base",
+        "n": 500,
+        "rescued": 32,
+        "regressed": 10,
+        "net": 22,
+        "ratio": 3.2,
+        "p_value": 0.0009406740282429382
+      },
+      {
+        "label": "Exp 10 AIME (30B-A3B)\nmed8k IS vs. Base",
+        "n": 57,
+        "rescued": 14,
+        "regressed": 2,
+        "net": 12,
+        "ratio": 7.0,
+        "p_value": 0.004180908203125
+      },
+      {
+        "label": "MATH-500 (500q, 8B)\nIS (W=8,4s) vs. BoN-8",
+        "n": 500,
+        "rescued": 30,
+        "regressed": 15,
+        "net": 15,
+        "ratio": 2.0,
+        "p_value": 0.035697803555194696
+      }
+    ],
+    "math500_multistage_rescue_cases_count": 9,
+    "math500_multistage_rescue_cases_sample": [
+      {
+        "problem_id": "test/intermediate_algebra/1279.json",
+        "subject": "intermediate_algebra",
+        "base_gen_tokens": 4542,
+        "base_answer": "7/1005",
+        "bon8_gen_tokens": 762,
+        "bon8_answer": "0",
+        "bon16_gen_tokens": 787,
+        "bon16_answer": "0",
+        "is84_gen_tokens": 5346,
+        "is84_answer": "2/1005",
+        "is84_steps": 4,
+        "is84_slots": 47767
+      },
+      {
+        "problem_id": "test/precalculus/902.json",
+        "subject": "precalculus",
+        "base_gen_tokens": 6338,
+        "base_answer": "12",
+        "bon8_gen_tokens": 3227,
+        "bon8_answer": "12",
+        "bon16_gen_tokens": 1674,
+        "bon16_answer": "2*sqrt(30)",
+        "is84_gen_tokens": 2331,
+        "is84_answer": "sqrt(66)",
+        "is84_steps": 3,
+        "is84_slots": 59687
+      },
+      {
+        "problem_id": "test/intermediate_algebra/1930.json",
+        "subject": "intermediate_algebra",
+        "base_gen_tokens": 2226,
+        "base_answer": "1",
+        "bon8_gen_tokens": 1919,
+        "bon8_answer": "0",
+        "bon16_gen_tokens": 2077,
+        "bon16_answer": "3/4",
+        "is84_gen_tokens": 2285,
+        "is84_answer": "1/4",
+        "is84_steps": 3,
+        "is84_slots": 47163
+      },
+      {
+        "problem_id": "test/geometry/561.json",
+        "subject": "geometry",
+        "base_gen_tokens": 1845,
+        "base_answer": "2",
+        "bon8_gen_tokens": 1374,
+        "bon8_answer": "2",
+        "bon16_gen_tokens": 3023,
+        "bon16_answer": "13/4",
+        "is84_gen_tokens": 2988,
+        "is84_answer": "7/2",
+        "is84_steps": 3,
+        "is84_slots": 37691
+      },
+      {
+        "problem_id": "test/intermediate_algebra/1806.json",
+        "subject": "intermediate_algebra",
+        "base_gen_tokens": 1818,
+        "base_answer": "3",
+        "bon8_gen_tokens": 4654,
+        "bon8_answer": "3",
+        "bon16_gen_tokens": 2717,
+        "bon16_answer": "3",
+        "is84_gen_tokens": 2574,
+        "is84_answer": "13/4",
+        "is84_steps": 3,
+        "is84_slots": 52452
+      },
+      {
+        "problem_id": "test/intermediate_algebra/558.json",
+        "subject": "intermediate_algebra",
+        "base_gen_tokens": 7166,
+        "base_answer": "3",
+        "bon8_gen_tokens": 1101,
+        "bon8_answer": "Interval(3, 4)",
+        "bon16_gen_tokens": 2317,
+        "bon16_answer": "Interval.open(1, 3)",
+        "is84_gen_tokens": 1328,
+        "is84_answer": "Interval.Lopen(3, 4)",
+        "is84_steps": 2,
+        "is84_slots": 51383
+      },
+      {
+        "problem_id": "test/intermediate_algebra/2146.json",
+        "subject": "intermediate_algebra",
+        "base_gen_tokens": 2767,
+        "base_answer": "758/3",
+        "bon8_gen_tokens": 1311,
+        "bon8_answer": "371",
+        "bon16_gen_tokens": 1691,
+        "bon16_answer": "428",
+        "is84_gen_tokens": 1416,
+        "is84_answer": "406",
+        "is84_steps": 2,
+        "is84_slots": 18306
+      },
+      {
+        "problem_id": "test/intermediate_algebra/183.json",
+        "subject": "intermediate_algebra",
+        "base_gen_tokens": 2533,
+        "base_answer": "Interval(1 + sqrt(2), oo)",
+        "bon8_gen_tokens": 1813,
+        "bon8_answer": "Interval(2, oo)",
+        "bon16_gen_tokens": 1177,
+        "bon16_answer": "Interval(5/2, oo)",
+        "is84_gen_tokens": 1379,
+        "is84_answer": "Interval.open(2, oo)",
+        "is84_steps": 2,
+        "is84_slots": 22335
+      },
+      {
+        "problem_id": "test/number_theory/753.json",
+        "subject": "number_theory",
+        "base_gen_tokens": 597,
+        "base_answer": "4",
+        "bon8_gen_tokens": 640,
+        "bon8_answer": "4",
+        "bon16_gen_tokens": 652,
+        "bon16_answer": "4",
+        "is84_gen_tokens": 917,
+        "is84_answer": "13",
+        "is84_steps": 2,
+        "is84_slots": 11907
+      }
+    ],
+    "radar_series": {
+      "qwen3_17b_5domain": {
+        "benchmarks": [
+          "math500",
+          "gsm8k",
+          "gpqa_diamond",
+          "humanevalplus",
+          "livecodebench"
+        ],
+        "base": [
+          74.6,
+          80.44,
+          32.32,
+          51.22,
+          13.0
+        ],
+        "bon8_sc": [
+          76.0,
+          83.09,
+          34.34,
+          54.27,
+          14.0
+        ],
+        "best_vf_is": [
+          77.2,
+          83.4,
+          35.86,
+          54.88,
+          15.0
+        ],
+        "delta_bon8": [
+          1.4,
+          2.65,
+          2.02,
+          3.05,
+          1.0
+        ],
+        "delta_vf_is": [
+          2.6,
+          2.96,
+          3.54,
+          3.66,
+          2.0
+        ],
+        "avg_base": 50.32,
+        "avg_bon8": 52.34,
+        "avg_vf_is": 53.27
+      },
+      "qwen3_8b_5domain": {
+        "benchmarks": [
+          "math500",
+          "gsm8k",
+          "gpqa_diamond",
+          "humanevalplus",
+          "livecodebench"
+        ],
+        "base": [
+          83.4,
+          93.63,
+          51.52,
+          79.88,
+          30.0
+        ],
+        "bon8_sc": [
+          86.6,
+          94.09,
+          53.03,
+          78.05,
+          30.0
+        ],
+        "best_vf_is": [
+          89.6,
+          94.39,
+          53.03,
+          81.1,
+          27.0
+        ],
+        "delta_bon8": [
+          3.2,
+          0.46,
+          1.51,
+          -1.83,
+          0.0
+        ],
+        "delta_vf_is": [
+          6.2,
+          0.76,
+          1.51,
+          1.22,
+          -3.0
+        ],
+        "avg_base": 67.68,
+        "avg_bon8": 68.35,
+        "avg_vf_is": 69.02
+      },
+      "vf_cross_model_8domain": [
+        {
+          "axis": "AIME 24+25\n(Qwen3-30B-A3B)",
+          "model": "Qwen3-30B-A3B (med8k)",
+          "benchmark": "AIME 24+25",
+          "base": 51.67,
+          "is_vf": 71.67,
+          "delta": 20.0
+        },
+        {
+          "axis": "HMMT+Apex\n(Qwen4-35B off)",
+          "model": "Qwen4-35B-A3B-FP8 (off)",
+          "benchmark": "HMMT+Apex",
+          "base": 17.33,
+          "is_vf": 32.0,
+          "delta": 14.67
+        },
+        {
+          "axis": "HMMT+Apex\n(Qwen3.8-27B)",
+          "model": "Qwen3.8-27B (off)",
+          "benchmark": "HMMT+Apex",
+          "base": 40.0,
+          "is_vf": 46.67,
+          "delta": 6.67
+        },
+        {
+          "axis": "MATH-500 32K\n(DS-R1-1.5B)",
+          "model": "DeepSeek-R1-1.5B (32K)",
+          "benchmark": "MATH-500 (32K)",
+          "base": 86.4,
+          "is_vf": 90.8,
+          "delta": 4.4
+        },
+        {
+          "axis": "MATH-500\n(Qwen3-8B)",
+          "model": "Qwen3-8B",
+          "benchmark": "MATH-500",
+          "base": 83.4,
+          "is_vf": 89.6,
+          "delta": 6.2
+        },
+        {
+          "axis": "MATH-500\n(Qwen2.5-Math-7B)",
+          "model": "Qwen2.5-Math-7B-Inst",
+          "benchmark": "MATH-500",
+          "base": 80.8,
+          "is_vf": 87.0,
+          "delta": 6.2
+        },
+        {
+          "axis": "GPQA-Diamond\n(Qwen2.5-7B)",
+          "model": "Qwen2.5-7B-Inst",
+          "benchmark": "GPQA-Diamond",
+          "base": 32.83,
+          "is_vf": 38.38,
+          "delta": 5.55
+        },
+        {
+          "axis": "HumanEval+\n(Coder-7B)",
+          "model": "Qwen2.5-Coder-7B-Inst",
+          "benchmark": "HumanEval+",
+          "base": 79.88,
+          "is_vf": 86.59,
+          "delta": 6.71
+        }
+      ],
+      "exp2_aligned_9domain": [
+        {
+          "axis": "HumanEval+\n(Coder-7B)",
+          "base": 79.88,
+          "bon8_verifier": 83.54,
+          "rl": 79.88,
+          "best_vf_is": 86.59,
+          "verifier_is": 87.2,
+          "delta_best_vs_base": 7.32
+        },
+        {
+          "axis": "LiveCodeBench\n(Coder-7B)",
+          "base": 14.0,
+          "bon8_verifier": 23.0,
+          "rl": 22.0,
+          "best_vf_is": 18.0,
+          "verifier_is": 22.0,
+          "delta_best_vs_base": 8.0
+        },
+        {
+          "axis": "MATH-500\n(Math-7B)",
+          "base": 80.8,
+          "bon8_verifier": 89.0,
+          "rl": 75.4,
+          "best_vf_is": 87.0,
+          "verifier_is": 87.2,
+          "delta_best_vs_base": 6.4
+        },
+        {
+          "axis": "GSM8K\n(Math-7B)",
+          "base": 94.92,
+          "bon8_verifier": 96.74,
+          "rl": 90.37,
+          "best_vf_is": 96.21,
+          "verifier_is": 96.66,
+          "delta_best_vs_base": 1.74
+        },
+        {
+          "axis": "MATH-500 32K\n(DS-R1-1.5B)",
+          "base": 86.4,
+          "bon8_verifier": 87.8,
+          "rl": 90.4,
+          "best_vf_is": 90.8,
+          "verifier_is": 90.0,
+          "delta_best_vs_base": 4.4
+        },
+        {
+          "axis": "MATH-500\n(Llama-3.1)",
+          "base": 31.2,
+          "bon8_verifier": 49.2,
+          "rl": 48.2,
+          "best_vf_is": 30.0,
+          "verifier_is": 47.6,
+          "delta_best_vs_base": 16.4
+        },
+        {
+          "axis": "GPQA-D\n(Llama-3.1)",
+          "base": 27.27,
+          "bon8_verifier": 37.88,
+          "rl": 31.82,
+          "best_vf_is": 30.81,
+          "verifier_is": 32.32,
+          "delta_best_vs_base": 5.05
+        },
+        {
+          "axis": "MATH-500\n(Qwen2.5-7B)",
+          "base": 77.2,
+          "bon8_verifier": 82.6,
+          "rl": 74.4,
+          "best_vf_is": 78.8,
+          "verifier_is": 82.0,
+          "delta_best_vs_base": 4.8
+        },
+        {
+          "axis": "GPQA-D\n(Qwen2.5-7B)",
+          "base": 32.83,
+          "bon8_verifier": 43.43,
+          "rl": 32.83,
+          "best_vf_is": 38.38,
+          "verifier_is": 45.45,
+          "delta_best_vs_base": 12.63
+        }
+      ],
+      "per_model_7math_subjects": {
+        "subjects": [
+          "algebra",
+          "prealgebra",
+          "number_theory",
+          "geometry",
+          "counting_and_probability",
+          "precalculus",
+          "intermediate_algebra"
+        ],
+        "qwen3_8b": {
+          "base": [
+            95.16,
+            89.02,
+            88.71,
+            80.49,
+            78.95,
+            73.21,
+            69.07
+          ],
+          "bon8": [
+            98.39,
+            86.59,
+            91.94,
+            73.17,
+            81.58,
+            85.71,
+            76.29
+          ],
+          "bon8_label": "BoN-8 (Self-Certainty)",
+          "rl": null,
+          "rl_label": null,
+          "best_vf_is": [
+            99.19,
+            93.9,
+            91.94,
+            80.49,
+            84.21,
+            82.14,
+            82.47
+          ],
+          "vf_label": "IS (Self-Certainty)",
+          "verifier_is": [
+            99.19,
+            91.46,
+            95.16,
+            80.49,
+            86.84,
+            80.36,
+            75.26
+          ],
+          "verifier_name": "PRM-7B",
+          "tot_base": 83.4,
+          "tot_bon8": 86.6,
+          "tot_rl": null,
+          "tot_vf_is": 89.6,
+          "tot_verifier_is": 88.2
+        },
+        "qwen25_math_7b": {
+          "base": [
+            95.97,
+            86.59,
+            95.16,
+            60.98,
+            84.21,
+            69.64,
+            60.82
+          ],
+          "bon8": [
+            98.39,
+            93.9,
+            100.0,
+            70.73,
+            86.84,
+            85.71,
+            76.29
+          ],
+          "bon8_label": "BoN-8 (PRM-7B)",
+          "rl": [
+            88.71,
+            89.02,
+            75.81,
+            68.29,
+            68.42,
+            55.36,
+            63.92
+          ],
+          "rl_label": "SimpleRL",
+          "best_vf_is": [
+            98.39,
+            92.68,
+            96.77,
+            73.17,
+            84.21,
+            82.14,
+            71.13
+          ],
+          "vf_label": "IS (Consilience)",
+          "verifier_is": [
+            99.19,
+            89.02,
+            98.39,
+            73.17,
+            84.21,
+            83.93,
+            72.16
+          ],
+          "verifier_name": "PRM-7B",
+          "tot_base": 80.8,
+          "tot_bon8": 89.0,
+          "tot_rl": 75.4,
+          "tot_vf_is": 87.0,
+          "tot_verifier_is": 87.2
+        },
+        "dsr1_15b_32k": {
+          "base": [
+            99.19,
+            87.8,
+            95.16,
+            73.17,
+            76.32,
+            89.29,
+            71.13
+          ],
+          "bon8": [
+            99.19,
+            90.24,
+            95.16,
+            70.73,
+            84.21,
+            78.57,
+            80.41
+          ],
+          "bon8_label": "BoN-8 (PRM-7B)",
+          "rl": [
+            99.19,
+            89.02,
+            95.16,
+            75.61,
+            89.47,
+            91.07,
+            83.51
+          ],
+          "rl_label": "DeepScaleR GRPO",
+          "best_vf_is": [
+            98.39,
+            89.02,
+            96.77,
+            80.49,
+            78.95,
+            94.64,
+            85.57
+          ],
+          "vf_label": "IS (Consilience)",
+          "verifier_is": [
+            98.39,
+            86.59,
+            96.77,
+            80.49,
+            81.58,
+            91.07,
+            84.54
+          ],
+          "verifier_name": "PRM-7B",
+          "tot_base": 86.4,
+          "tot_bon8": 87.8,
+          "tot_rl": 90.4,
+          "tot_vf_is": 90.8,
+          "tot_verifier_is": 90.0
+        },
+        "llama31_8b": {
+          "base": [
+            48.39,
+            50.0,
+            27.42,
+            17.07,
+            15.79,
+            14.29,
+            17.53
+          ],
+          "bon8": [
+            70.16,
+            69.51,
+            46.77,
+            46.34,
+            26.32,
+            32.14,
+            26.8
+          ],
+          "bon8_label": "BoN-8 (Skywork-8B)",
+          "rl": [
+            64.52,
+            74.39,
+            41.94,
+            46.34,
+            44.74,
+            23.21,
+            25.77
+          ],
+          "rl_label": "Tulu-3 RLVR",
+          "best_vf_is": [
+            44.35,
+            46.34,
+            19.35,
+            24.39,
+            15.79,
+            25.0,
+            15.46
+          ],
+          "vf_label": "IS (Consilience)",
+          "verifier_is": [
+            68.55,
+            65.85,
+            40.32,
+            41.46,
+            31.58,
+            28.57,
+            29.9
+          ],
+          "verifier_name": "Skywork-8B",
+          "tot_base": 31.2,
+          "tot_bon8": 49.2,
+          "tot_rl": 48.2,
+          "tot_vf_is": 30.0,
+          "tot_verifier_is": 47.6
+        },
+        "qwen25_7b": {
+          "base": [
+            93.55,
+            81.71,
+            88.71,
+            58.54,
+            71.05,
+            64.29,
+            62.89
+          ],
+          "bon8": [
+            98.39,
+            90.24,
+            90.32,
+            68.29,
+            73.68,
+            78.57,
+            62.89
+          ],
+          "bon8_label": "BoN-8 (Skywork-8B)",
+          "rl": [
+            91.94,
+            85.37,
+            83.87,
+            65.85,
+            68.42,
+            55.36,
+            53.61
+          ],
+          "rl_label": "Gen-Reasoner RL",
+          "best_vf_is": [
+            95.16,
+            86.59,
+            88.71,
+            63.41,
+            78.95,
+            66.07,
+            58.76
+          ],
+          "vf_label": "IS (Consilience)",
+          "verifier_is": [
+            95.97,
+            91.46,
+            90.32,
+            65.85,
+            73.68,
+            80.36,
+            61.86
+          ],
+          "verifier_name": "Skywork-8B",
+          "tot_base": 77.2,
+          "tot_bon8": 82.6,
+          "tot_rl": 74.4,
+          "tot_vf_is": 78.8,
+          "tot_verifier_is": 82.0
+        },
+        "qwen3_17b": {
+          "base": [
+            92.74,
+            81.71,
+            75.81,
+            70.73,
+            73.68,
+            58.93,
+            55.67
+          ],
+          "bon8": [
+            91.13,
+            85.37,
+            83.87,
+            60.98,
+            68.42,
+            71.43,
+            55.67
+          ],
+          "bon8_label": "BoN-8 (Self-Certainty)",
+          "rl": null,
+          "rl_label": null,
+          "best_vf_is": [
+            95.16,
+            85.37,
+            83.87,
+            65.85,
+            76.32,
+            64.29,
+            55.67
+          ],
+          "vf_label": "IS (Self-Certainty)",
+          "verifier_is": null,
+          "verifier_name": null,
+          "tot_base": 74.6,
+          "tot_bon8": 76.0,
+          "tot_rl": null,
+          "tot_vf_is": 77.2,
+          "tot_verifier_is": null
+        }
+      }
+    }
+  },
+  "exp10_synced_snapshot": {
+    "status": "COMPLETE_FINAL",
+    "files_count": 39,
+    "metrics_by_file": {
+      "uncap_exp10_qwen38_27b_medium_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 33,
+          "acc": 44.0,
+          "mean_slots": 19808.0,
+          "rel_slots": 1.0,
+          "mean_gen": 19682.7,
+          "mean_wall": 1003.3,
+          "cap_cnt": 14
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "correct": 37,
+          "acc": 49.33,
+          "mean_slots": 58964.7,
+          "rel_slots": 2.98,
+          "mean_gen": 18843.4,
+          "mean_wall": 2170.2,
+          "cap_cnt": 12
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "correct": 36,
+          "acc": 48.0,
+          "mean_slots": 103034.9,
+          "rel_slots": 5.2,
+          "mean_gen": 17521.0,
+          "mean_wall": 3666.3,
+          "cap_cnt": 5
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 11,
+          "correct": 7,
+          "acc": 63.64,
+          "mean_slots": 167267.9,
+          "rel_slots": 8.44,
+          "mean_gen": 13638.1,
+          "mean_wall": 3093.9,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen38_27b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 48,
+          "acc": 80.0,
+          "mean_slots": 5386.0,
+          "rel_slots": 1.0,
+          "mean_gen": 5208.9,
+          "mean_wall": 222.7,
+          "cap_cnt": 0
+        },
+        "bon:8:self_certainty": {
+          "n": 12,
+          "correct": 10,
+          "acc": 83.33,
+          "mean_slots": 35060.2,
+          "rel_slots": 6.51,
+          "mean_gen": 3239.0,
+          "mean_wall": 680.7,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen38_27b_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 30,
+          "acc": 40.0,
+          "mean_slots": 6572.1,
+          "rel_slots": 1.0,
+          "mean_gen": 6444.7,
+          "mean_wall": 284.0,
+          "cap_cnt": 0
+        },
+        "bon:8:self_certainty": {
+          "n": 75,
+          "correct": 29,
+          "acc": 38.67,
+          "mean_slots": 54368.1,
+          "rel_slots": 8.27,
+          "mean_gen": 6251.7,
+          "mean_wall": 916.4,
+          "cap_cnt": 0
+        },
+        "is:16:1:4:self_certainty": {
+          "n": 1,
+          "correct": 1,
+          "acc": 100.0,
+          "mean_slots": 23249.0,
+          "rel_slots": 3.54,
+          "mean_gen": 668.0,
+          "mean_wall": 107.4,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "correct": 31,
+          "acc": 41.33,
+          "mean_slots": 18795.4,
+          "rel_slots": 2.86,
+          "mean_gen": 6231.0,
+          "mean_wall": 503.4,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "correct": 35,
+          "acc": 46.67,
+          "mean_slots": 36230.0,
+          "rel_slots": 5.51,
+          "mean_gen": 6108.7,
+          "mean_wall": 675.2,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 75,
+          "correct": 34,
+          "acc": 45.33,
+          "mean_slots": 86147.6,
+          "rel_slots": 13.11,
+          "mean_gen": 5800.8,
+          "mean_wall": 1395.4,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_14b_high_uncap_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 48,
+          "acc": 80.0,
+          "mean_slots": 15319.2,
+          "rel_slots": 1.0,
+          "mean_gen": 15148.8,
+          "mean_wall": 510.7,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_14b_high_uncap_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 23,
+          "acc": 30.67,
+          "mean_slots": 17735.8,
+          "rel_slots": 1.0,
+          "mean_gen": 17614.1,
+          "mean_wall": 622.1,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_14b_med8k_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 33,
+          "acc": 55.0,
+          "mean_slots": 8858.9,
+          "rel_slots": 1.0,
+          "mean_gen": 8662.7,
+          "mean_wall": 217.9,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 36,
+          "acc": 60.0,
+          "mean_slots": 21935.2,
+          "rel_slots": 2.48,
+          "mean_gen": 8518.1,
+          "mean_wall": 425.3,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 39,
+          "acc": 65.0,
+          "mean_slots": 44344.1,
+          "rel_slots": 5.01,
+          "mean_gen": 8626.1,
+          "mean_wall": 567.6,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_14b_med8k_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 2,
+          "correct": 1,
+          "acc": 50.0,
+          "mean_slots": 4808.5,
+          "rel_slots": 1.0,
+          "mean_gen": 4539.5,
+          "mean_wall": 110.4,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_14b_med8k_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 15,
+          "acc": 20.0,
+          "mean_slots": 9086.4,
+          "rel_slots": 1.0,
+          "mean_gen": 8939.5,
+          "mean_wall": 225.5,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_14b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 15,
+          "acc": 25.0,
+          "mean_slots": 4039.8,
+          "rel_slots": 1.0,
+          "mean_gen": 3865.3,
+          "mean_wall": 104.8,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_14b_off_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 13,
+          "acc": 13.0,
+          "mean_slots": 1708.0,
+          "rel_slots": 1.0,
+          "mean_gen": 1245.4,
+          "mean_wall": 31.3,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_14b_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 11,
+          "acc": 14.67,
+          "mean_slots": 4270.8,
+          "rel_slots": 1.0,
+          "mean_gen": 4145.2,
+          "mean_wall": 198.5,
+          "cap_cnt": 2
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_high_uncap_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 46,
+          "acc": 76.67,
+          "mean_slots": 16032.3,
+          "rel_slots": 1.0,
+          "mean_gen": 15861.9,
+          "mean_wall": 290.8,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_high_uncap_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 23,
+          "acc": 30.67,
+          "mean_slots": 19453.2,
+          "rel_slots": 1.0,
+          "mean_gen": 19332.5,
+          "mean_wall": 700.7,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_med8k_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 31,
+          "acc": 51.67,
+          "mean_slots": 9036.9,
+          "rel_slots": 1.0,
+          "mean_gen": 8840.5,
+          "mean_wall": 164.7,
+          "cap_cnt": 0
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 37,
+          "acc": 61.67,
+          "mean_slots": 88241.2,
+          "rel_slots": 9.76,
+          "mean_gen": 8534.0,
+          "mean_wall": 444.0,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 32,
+          "acc": 53.33,
+          "mean_slots": 21938.0,
+          "rel_slots": 2.43,
+          "mean_gen": 8638.7,
+          "mean_wall": 316.3,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 40,
+          "acc": 66.67,
+          "mean_slots": 45038.8,
+          "rel_slots": 4.98,
+          "mean_gen": 8729.5,
+          "mean_wall": 459.3,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 42,
+          "acc": 70.0,
+          "mean_slots": 121830.8,
+          "rel_slots": 13.48,
+          "mean_gen": 8659.8,
+          "mean_wall": 971.5,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 16,
+          "acc": 26.67,
+          "mean_slots": 3500.4,
+          "rel_slots": 1.0,
+          "mean_gen": 3326.0,
+          "mean_wall": 76.2,
+          "cap_cnt": 1
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 21,
+          "acc": 35.0,
+          "mean_slots": 29043.0,
+          "rel_slots": 8.3,
+          "mean_gen": 2966.8,
+          "mean_wall": 469.4,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 18,
+          "acc": 30.0,
+          "mean_slots": 8950.3,
+          "rel_slots": 2.56,
+          "mean_gen": 2691.5,
+          "mean_wall": 185.1,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 16,
+          "acc": 26.67,
+          "mean_slots": 17685.5,
+          "rel_slots": 5.05,
+          "mean_gen": 2911.4,
+          "mean_wall": 287.6,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 15,
+          "acc": 25.0,
+          "mean_slots": 40102.1,
+          "rel_slots": 11.46,
+          "mean_gen": 2374.4,
+          "mean_wall": 643.2,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_30b_a3b_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 7,
+          "acc": 9.33,
+          "mean_slots": 3275.3,
+          "rel_slots": 1.0,
+          "mean_gen": 3149.7,
+          "mean_wall": 71.6,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_high_uncap_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 41,
+          "acc": 68.33,
+          "mean_slots": 16337.2,
+          "rel_slots": 1.0,
+          "mean_gen": 16166.8,
+          "mean_wall": 453.3,
+          "cap_cnt": 2
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 5,
+          "correct": 5,
+          "acc": 100.0,
+          "mean_slots": 16864.8,
+          "rel_slots": 1.03,
+          "mean_gen": 6304.0,
+          "mean_wall": 199.9,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_high_uncap_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 11,
+          "acc": 11.0,
+          "mean_slots": 7432.4,
+          "rel_slots": 1.0,
+          "mean_gen": 6973.7,
+          "mean_wall": 130.6,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_high_uncap_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 18,
+          "acc": 24.0,
+          "mean_slots": 19095.5,
+          "rel_slots": 1.0,
+          "mean_gen": 18973.9,
+          "mean_wall": 572.9,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_4b_med8k_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 33,
+          "acc": 55.0,
+          "mean_slots": 9138.1,
+          "rel_slots": 1.0,
+          "mean_gen": 8939.9,
+          "mean_wall": 150.7,
+          "cap_cnt": 0
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 33,
+          "acc": 55.0,
+          "mean_slots": 110213.5,
+          "rel_slots": 12.06,
+          "mean_gen": 8241.0,
+          "mean_wall": 871.8,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 32,
+          "acc": 53.33,
+          "mean_slots": 22457.6,
+          "rel_slots": 2.46,
+          "mean_gen": 8572.5,
+          "mean_wall": 352.9,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 31,
+          "acc": 51.67,
+          "mean_slots": 52092.3,
+          "rel_slots": 5.7,
+          "mean_gen": 8440.1,
+          "mean_wall": 580.7,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 35,
+          "acc": 58.33,
+          "mean_slots": 151045.9,
+          "rel_slots": 16.53,
+          "mean_gen": 8352.7,
+          "mean_wall": 1549.0,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_med8k_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 14,
+          "acc": 14.0,
+          "mean_slots": 6146.2,
+          "rel_slots": 1.0,
+          "mean_gen": 5678.1,
+          "mean_wall": 90.0,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_med8k_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 14,
+          "acc": 18.67,
+          "mean_slots": 9203.9,
+          "rel_slots": 1.0,
+          "mean_gen": 9058.3,
+          "mean_wall": 153.9,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 13,
+          "acc": 21.67,
+          "mean_slots": 3833.9,
+          "rel_slots": 1.0,
+          "mean_gen": 3659.4,
+          "mean_wall": 51.2,
+          "cap_cnt": 1
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 12,
+          "acc": 20.0,
+          "mean_slots": 31736.8,
+          "rel_slots": 8.28,
+          "mean_gen": 2280.0,
+          "mean_wall": 240.1,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 15,
+          "acc": 25.0,
+          "mean_slots": 11043.6,
+          "rel_slots": 2.88,
+          "mean_gen": 2793.2,
+          "mean_wall": 115.9,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 13,
+          "acc": 21.67,
+          "mean_slots": 19537.4,
+          "rel_slots": 5.1,
+          "mean_gen": 2467.5,
+          "mean_wall": 171.7,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 18,
+          "acc": 30.0,
+          "mean_slots": 40292.5,
+          "rel_slots": 10.51,
+          "mean_gen": 2171.9,
+          "mean_wall": 312.1,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_off_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 5,
+          "acc": 5.0,
+          "mean_slots": 1508.3,
+          "rel_slots": 1.0,
+          "mean_gen": 1045.6,
+          "mean_wall": 14.6,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_4b_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 7,
+          "acc": 9.33,
+          "mean_slots": 3823.6,
+          "rel_slots": 1.0,
+          "mean_gen": 3697.9,
+          "mean_wall": 53.8,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_8b_high_uncap_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 45,
+          "acc": 75.0,
+          "mean_slots": 16399.2,
+          "rel_slots": 1.0,
+          "mean_gen": 16228.7,
+          "mean_wall": 467.7,
+          "cap_cnt": 1
+        }
+      },
+      "uncap_exp10_qwen3_8b_high_uncap_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 12,
+          "acc": 12.0,
+          "mean_slots": 8761.8,
+          "rel_slots": 1.0,
+          "mean_gen": 8303.1,
+          "mean_wall": 191.1,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_high_uncap_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 20,
+          "acc": 26.67,
+          "mean_slots": 18794.5,
+          "rel_slots": 1.0,
+          "mean_gen": 18672.9,
+          "mean_wall": 587.5,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_med8k_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 31,
+          "acc": 51.67,
+          "mean_slots": 9019.1,
+          "rel_slots": 1.0,
+          "mean_gen": 8823.6,
+          "mean_wall": 175.7,
+          "cap_cnt": 0
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 33,
+          "acc": 55.0,
+          "mean_slots": 119023.1,
+          "rel_slots": 13.2,
+          "mean_gen": 8621.5,
+          "mean_wall": 850.2,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 32,
+          "acc": 53.33,
+          "mean_slots": 28347.1,
+          "rel_slots": 3.14,
+          "mean_gen": 8911.8,
+          "mean_wall": 378.7,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 35,
+          "acc": 58.33,
+          "mean_slots": 76801.5,
+          "rel_slots": 8.52,
+          "mean_gen": 8668.1,
+          "mean_wall": 671.4,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 36,
+          "acc": 60.0,
+          "mean_slots": 142684.6,
+          "rel_slots": 15.82,
+          "mean_gen": 8463.0,
+          "mean_wall": 1389.2,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_med8k_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 12,
+          "acc": 12.0,
+          "mean_slots": 6890.0,
+          "rel_slots": 1.0,
+          "mean_gen": 6420.0,
+          "mean_wall": 125.3,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_med8k_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 18,
+          "acc": 24.0,
+          "mean_slots": 9265.7,
+          "rel_slots": 1.0,
+          "mean_gen": 9120.6,
+          "mean_wall": 185.8,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 16,
+          "acc": 26.67,
+          "mean_slots": 4185.0,
+          "rel_slots": 1.0,
+          "mean_gen": 4010.6,
+          "mean_wall": 77.2,
+          "cap_cnt": 1
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 20,
+          "acc": 33.33,
+          "mean_slots": 29933.4,
+          "rel_slots": 7.15,
+          "mean_gen": 2894.2,
+          "mean_wall": 746.5,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:consilience": {
+          "n": 52,
+          "correct": 12,
+          "acc": 23.08,
+          "mean_slots": 8004.9,
+          "rel_slots": 1.91,
+          "mean_gen": 2649.8,
+          "mean_wall": 137.3,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 12,
+          "acc": 20.0,
+          "mean_slots": 11424.6,
+          "rel_slots": 2.73,
+          "mean_gen": 3216.3,
+          "mean_wall": 202.6,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 14,
+          "acc": 23.33,
+          "mean_slots": 19707.5,
+          "rel_slots": 4.71,
+          "mean_gen": 2534.6,
+          "mean_wall": 428.5,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 18,
+          "acc": 30.0,
+          "mean_slots": 45058.3,
+          "rel_slots": 10.77,
+          "mean_gen": 2468.4,
+          "mean_wall": 1510.5,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_off_hle_verified_mc.jsonl": {
+        "base": {
+          "n": 100,
+          "correct": 3,
+          "acc": 3.0,
+          "mean_slots": 1601.1,
+          "rel_slots": 1.0,
+          "mean_gen": 1138.4,
+          "mean_wall": 21.0,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen3_8b_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 7,
+          "acc": 9.33,
+          "mean_slots": 4667.4,
+          "rel_slots": 1.0,
+          "mean_gen": 4541.7,
+          "mean_wall": 95.0,
+          "cap_cnt": 3
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_high_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 30,
+          "acc": 40.0,
+          "mean_slots": 17644.3,
+          "rel_slots": 1.0,
+          "mean_gen": 17506.9,
+          "mean_wall": 243.4,
+          "cap_cnt": 20
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 32,
+          "correct": 16,
+          "acc": 50.0,
+          "mean_slots": 35921.3,
+          "rel_slots": 2.04,
+          "mean_gen": 13265.9,
+          "mean_wall": 357.3,
+          "cap_cnt": 3
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_low_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 52,
+          "acc": 86.67,
+          "mean_slots": 8370.7,
+          "rel_slots": 1.0,
+          "mean_gen": 8183.6,
+          "mean_wall": 117.3,
+          "cap_cnt": 5
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 53,
+          "acc": 88.33,
+          "mean_slots": 19693.4,
+          "rel_slots": 2.35,
+          "mean_gen": 6598.8,
+          "mean_wall": 204.0,
+          "cap_cnt": 3
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 3,
+          "correct": 3,
+          "acc": 100.0,
+          "mean_slots": 3646.0,
+          "rel_slots": 0.44,
+          "mean_gen": 716.7,
+          "mean_wall": 22.9,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_low_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 28,
+          "acc": 37.33,
+          "mean_slots": 17218.3,
+          "rel_slots": 1.0,
+          "mean_gen": 17080.9,
+          "mean_wall": 237.1,
+          "cap_cnt": 19
+        },
+        "bon:8:consilience": {
+          "n": 75,
+          "correct": 32,
+          "acc": 42.67,
+          "mean_slots": 133237.3,
+          "rel_slots": 7.74,
+          "mean_gen": 15455.9,
+          "mean_wall": 690.8,
+          "cap_cnt": 19
+        },
+        "bon:8:self_certainty": {
+          "n": 75,
+          "correct": 32,
+          "acc": 42.67,
+          "mean_slots": 136737.9,
+          "rel_slots": 7.94,
+          "mean_gen": 17386.0,
+          "mean_wall": 710.7,
+          "cap_cnt": 20
+        },
+        "is:2:1:2:consilience": {
+          "n": 75,
+          "correct": 25,
+          "acc": 33.33,
+          "mean_slots": 45621.5,
+          "rel_slots": 2.65,
+          "mean_gen": 16108.9,
+          "mean_wall": 427.6,
+          "cap_cnt": 16
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "correct": 29,
+          "acc": 38.67,
+          "mean_slots": 49630.1,
+          "rel_slots": 2.88,
+          "mean_gen": 16432.1,
+          "mean_wall": 466.4,
+          "cap_cnt": 17
+        },
+        "is:4:1:2:consilience": {
+          "n": 75,
+          "correct": 30,
+          "acc": 40.0,
+          "mean_slots": 92637.3,
+          "rel_slots": 5.38,
+          "mean_gen": 15851.7,
+          "mean_wall": 714.0,
+          "cap_cnt": 15
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "correct": 30,
+          "acc": 40.0,
+          "mean_slots": 90303.3,
+          "rel_slots": 5.24,
+          "mean_gen": 15886.9,
+          "mean_wall": 673.1,
+          "cap_cnt": 14
+        },
+        "is:8:1:4:consilience": {
+          "n": 75,
+          "correct": 28,
+          "acc": 37.33,
+          "mean_slots": 216914.7,
+          "rel_slots": 12.6,
+          "mean_gen": 15602.6,
+          "mean_wall": 1420.0,
+          "cap_cnt": 15
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 75,
+          "correct": 30,
+          "acc": 40.0,
+          "mean_slots": 221747.6,
+          "rel_slots": 12.88,
+          "mean_gen": 16285.2,
+          "mean_wall": 1443.3,
+          "cap_cnt": 13
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_off_aime2425.jsonl": {
+        "base": {
+          "n": 60,
+          "correct": 38,
+          "acc": 63.33,
+          "mean_slots": 3839.6,
+          "rel_slots": 1.0,
+          "mean_gen": 3651.6,
+          "mean_wall": 59.2,
+          "cap_cnt": 1
+        },
+        "bon:8:self_certainty": {
+          "n": 60,
+          "correct": 41,
+          "acc": 68.33,
+          "mean_slots": 23332.4,
+          "rel_slots": 6.08,
+          "mean_gen": 4975.1,
+          "mean_wall": 267.3,
+          "cap_cnt": 1
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 60,
+          "correct": 35,
+          "acc": 58.33,
+          "mean_slots": 9304.5,
+          "rel_slots": 2.42,
+          "mean_gen": 3351.2,
+          "mean_wall": 118.4,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 60,
+          "correct": 40,
+          "acc": 66.67,
+          "mean_slots": 16380.8,
+          "rel_slots": 4.27,
+          "mean_gen": 3504.7,
+          "mean_wall": 189.7,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 60,
+          "correct": 46,
+          "acc": 76.67,
+          "mean_slots": 41612.4,
+          "rel_slots": 10.84,
+          "mean_gen": 5127.8,
+          "mean_wall": 458.0,
+          "cap_cnt": 0
+        }
+      },
+      "uncap_exp10_qwen4_35b_a3b_fp8_off_hmmt_apex_2526.jsonl": {
+        "base": {
+          "n": 75,
+          "correct": 13,
+          "acc": 17.33,
+          "mean_slots": 5109.6,
+          "rel_slots": 1.0,
+          "mean_gen": 4971.2,
+          "mean_wall": 86.0,
+          "cap_cnt": 2
+        },
+        "bon:8:consilience": {
+          "n": 75,
+          "correct": 15,
+          "acc": 20.0,
+          "mean_slots": 31096.0,
+          "rel_slots": 6.09,
+          "mean_gen": 3052.1,
+          "mean_wall": 363.2,
+          "cap_cnt": 1
+        },
+        "bon:8:self_certainty": {
+          "n": 75,
+          "correct": 25,
+          "acc": 33.33,
+          "mean_slots": 31932.8,
+          "rel_slots": 6.25,
+          "mean_gen": 8732.2,
+          "mean_wall": 383.6,
+          "cap_cnt": 5
+        },
+        "is:2:1:2:consilience": {
+          "n": 75,
+          "correct": 12,
+          "acc": 16.0,
+          "mean_slots": 9411.3,
+          "rel_slots": 1.84,
+          "mean_gen": 2592.7,
+          "mean_wall": 139.7,
+          "cap_cnt": 0
+        },
+        "is:2:1:2:self_certainty": {
+          "n": 75,
+          "correct": 24,
+          "acc": 32.0,
+          "mean_slots": 14066.9,
+          "rel_slots": 2.75,
+          "mean_gen": 5753.5,
+          "mean_wall": 225.2,
+          "cap_cnt": 1
+        },
+        "is:4:1:2:consilience": {
+          "n": 75,
+          "correct": 19,
+          "acc": 25.33,
+          "mean_slots": 17933.9,
+          "rel_slots": 3.51,
+          "mean_gen": 2481.1,
+          "mean_wall": 230.0,
+          "cap_cnt": 0
+        },
+        "is:4:1:2:self_certainty": {
+          "n": 75,
+          "correct": 21,
+          "acc": 28.0,
+          "mean_slots": 21869.8,
+          "rel_slots": 4.28,
+          "mean_gen": 4824.8,
+          "mean_wall": 273.6,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:consilience": {
+          "n": 75,
+          "correct": 17,
+          "acc": 22.67,
+          "mean_slots": 49246.4,
+          "rel_slots": 9.64,
+          "mean_gen": 3626.5,
+          "mean_wall": 610.0,
+          "cap_cnt": 0
+        },
+        "is:8:1:4:self_certainty": {
+          "n": 75,
+          "correct": 19,
+          "acc": 25.33,
+          "mean_slots": 61949.9,
+          "rel_slots": 12.12,
+          "mean_gen": 6711.1,
+          "mean_wall": 774.7,
+          "cap_cnt": 0
+        }
+      }
+    },
+    "exact_mcnemar_tests": {
+      "30B-A3B med8k AIME: IS W=8 vs Base": {
+        "n": 60,
+        "rescues": 14,
+        "regressions": 3,
+        "p_exact": 0.012726
+      },
+      "30B-A3B med8k AIME: IS W=8 vs BoN-8": {
+        "n": 60,
+        "rescues": 5,
+        "regressions": 0,
+        "p_exact": 0.0625
+      },
+      "30B-A3B med8k AIME: IS W=4 vs Base": {
+        "n": 60,
+        "rescues": 12,
+        "regressions": 3,
+        "p_exact": 0.035156
+      },
+      "14B med8k AIME: IS W=4 vs Base": {
+        "n": 60,
+        "rescues": 7,
+        "regressions": 1,
+        "p_exact": 0.070312
+      },
+      "8B med8k AIME: IS W=8 vs Base": {
+        "n": 60,
+        "rescues": 8,
+        "regressions": 3,
+        "p_exact": 0.226562
+      },
+      "Qwen4 off AIME: IS W=8 vs Base": {
+        "n": 60,
+        "rescues": 12,
+        "regressions": 4,
+        "p_exact": 0.076813
+      },
+      "Qwen4 off AIME: IS W=8 vs BoN-8": {
+        "n": 60,
+        "rescues": 8,
+        "regressions": 3,
+        "p_exact": 0.226562
+      },
+      "4B off AIME: IS W=8 vs BoN-8": {
+        "n": 60,
+        "rescues": 8,
+        "regressions": 2,
+        "p_exact": 0.109375
+      }
+    }
+  }
+}

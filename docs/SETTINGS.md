@@ -271,7 +271,7 @@ Ascend 后端在 V1 worker 初始化时同步两级采样器的概率模式，�
 <a id="ar-defaults"></a>
 ### 默认 AR 配置
 
-仅预设 [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B)，当前取值如下（详见[收敛版实测报告](reports/CONVERGED_IS_NPU_GPU_RESULTS.md)）：
+仅预设 [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B)，当前取值如下（完整 GPU 扩展实测见[全量 GPU 实测报告](reports/FULL_GPU_SCALING_EXPERIMENTS.md)）：
 
 | 设置 | 当前值 |
 | --- | --- |
