@@ -188,6 +188,7 @@ def conditional_is_config(
         else config["stages"]
     )
     base_block = hardware_page_block_size(engine_config, stages=stages, total_length=total_length)
+    quorum = config.get("straggler_quorum", 0.75)
     return ConditionalISConfig(
         candidate_count=candidate_count,
         rollout_count=rollout_count,
@@ -196,6 +197,10 @@ def conditional_is_config(
         reward_temperature=reward.temperature,
         base_block_size=base_block,
         final_pool_limit=scheduler.max_in_flight if scheduler is not None else None,
+        straggler_quorum=None if quorum is None else float(quorum),
+        straggler_grace=float(config.get("straggler_grace", 1.15)),
+        straggler_min_tokens=int(config.get("straggler_min_tokens", 256)),
+        escalation_min_dispersion=float(config.get("escalation_min_dispersion", 0.25)),
     )
 
 

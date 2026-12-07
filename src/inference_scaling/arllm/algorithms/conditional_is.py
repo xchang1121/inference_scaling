@@ -146,24 +146,33 @@ def _pool_stats(
     reasons: Sequence[str],
     fixed_len: int,
 ) -> tuple[float | None, int | None]:
-    """Return ``(dispersion, median_remaining_len)`` over the eligible candidate pool."""
+    """Return ``(normalized_dispersion, median_remaining_len)`` over the eligible pool.
+
+    Normalized dispersion ``(1 - ESS / n) / (1 - 1 / n)`` lies in ``[0, 1]``
+    independently of pool size ``n >= 2`` and should be evaluated on
+    uncalibrated log-weights ``r / tau`` so ESS temperature calibration does
+    not mask genuinely converged pools.
+    """
     pool_idx = eligible_candidate_indices(reasons)
     rems = [len(seqs[i]) - fixed_len for i in pool_idx if len(seqs[i]) > fixed_len]
     if not rems:
         rems = [len(seq) - fixed_len for seq in seqs if len(seq) > fixed_len]
     med_rem = int(round(median(rems))) if rems else None
-    if len(pool_idx) < 2:
+    n = len(pool_idx)
+    if n < 2:
         return None, med_rem
     lws = [log_weights[i] for i in pool_idx]
     peak = max(lws)
     if not isfinite(peak):
         return None, med_rem
     ws = [exp(val - peak) for val in lws]
-    mean_w = fsum(ws) / len(ws)
-    sec_w = fsum(w * w for w in ws) / len(ws)
+    mean_w = fsum(ws) / n
+    sec_w = fsum(w * w for w in ws) / n
     if sec_w <= 0.0:
         return 0.0, med_rem
-    return max(0.0, min(1.0, 1.0 - (mean_w * mean_w) / sec_w)), med_rem
+    raw_disp = 1.0 - (mean_w * mean_w) / sec_w
+    max_disp = 1.0 - 1.0 / n
+    return max(0.0, min(1.0, raw_disp / max_disp)), med_rem
 
 
 def _unused_observations(
@@ -244,13 +253,14 @@ def _next_stage_plan(
         next_block, is_final = _snap_block_width(raw_block, target_rem, config.stage0_block_size, rem_total)
 
     disp = 0.5 if dispersion is None else dispersion
-    if dispersion is not None and dispersion < 0.12 and (is_final or rem_retained <= next_block):
+    min_disp = config.escalation_min_dispersion
+    if dispersion is not None and dispersion < min_disp and (is_final or rem_retained <= next_block):
         return None
 
     max_fresh = max(1, config.candidate_count - 1)
     if config.final_pool_limit is not None:
         max_fresh = min(max_fresh, config.final_pool_limit)
-    fresh = 1 if (dispersion is not None and dispersion < 0.12) else min(max_fresh, max(1, ceil(max_fresh * disp)))
+    fresh = 1 if (dispersion is not None and dispersion < min_disp) else min(max_fresh, max(1, ceil(max_fresh * disp)))
     next_k = 1 if is_final else max(1, ceil(config.rollout_count / (2 ** next_step)))
     return next_block, fresh, next_k, is_final
 
@@ -325,9 +335,29 @@ def _run_exact_rollout_cis(
         )
         for i in range(m)
     ]
-    samples0 = sample_parallel(backend, reqs0, phase="rollout")
-    if len(samples0) != m:
+    samples0 = sample_parallel(
+        backend,
+        reqs0,
+        phase="rollout",
+        straggler_quorum=config.straggler_quorum,
+        straggler_grace=config.straggler_grace,
+        straggler_min_tokens=config.straggler_min_tokens,
+    )
+    min_expected0 = (
+        max(2, int(m * config.straggler_quorum))
+        if (
+            bool(getattr(backend, "supports_streaming_generation", False))
+            and config.straggler_quorum is not None
+            and 0.0 < config.straggler_quorum < 1.0
+            and m >= 3
+            and total_len > config.straggler_min_tokens
+        )
+        else m
+    )
+    if len(samples0) < min_expected0 or len(samples0) > m:
         raise RuntimeError("backend returned an invalid sample count")
+    if len(samples0) < m:
+        slots_measured = False
     seqs0: list[TokenSequence] = []
     reasons0: list[str] = []
     stage0_slots = 0
@@ -345,21 +375,22 @@ def _run_exact_rollout_cis(
     if slots_measured:
         total_slots += stage0_slots
 
+    n0 = len(seqs0)
     rews0 = [float(val) for val in adapter.reward(prompt, seqs0)]
-    if len(rews0) != m or any(not isfinite(val) for val in rews0):
+    if len(rews0) != n0 or any(not isfinite(val) for val in rews0):
         raise ValueError("reward must return one finite value per completion")
 
     win0, lws0, cands0, eligible0 = _select_pool(seqs0, rews0, reasons0, 0, 0)
-    sources0 = tuple(eligible0) if len(eligible0) < m else None
+    sources0 = tuple(eligible0) if len(eligible0) < n0 else None
     steps.append(ConditionalISStep(
-        0, cands0, win0, 0, False, m, stage0_slots if slots_measured else None,
+        0, cands0, win0, 0, False, n0, stage0_slots if slots_measured else None,
         (total_len, m, 1), sources0,
     ).compact())
     retained = RetainedSequence(seqs0[win0], rews0[win0], 0, reasons0[win0])
     if retain is not None and retained.token_ids:
         retain(prompt, retained.token_ids)
 
-    disp, med_rem = _pool_stats(seqs0, lws0, reasons0, 0)
+    disp, med_rem = _pool_stats(seqs0, [r / tau for r in rews0], reasons0, 0)
 
     # --- Progressive single-chain suffix refinement stages s = 1 .. stages - 1 ---
     for s in range(1, stages):
@@ -381,7 +412,7 @@ def _run_exact_rollout_cis(
 
         if rem_retained < stage_min_rem:
             break
-        if disp is not None and disp < 0.12:
+        if disp is not None and disp < config.escalation_min_dispersion:
             break
 
         rem_stages = stages - s
@@ -423,11 +454,39 @@ def _run_exact_rollout_cis(
             )
             for f_i in range(fresh_total)
         ]
-        samples_s = sample_parallel(backend, reqs_s, phase="rollout")
-        if len(samples_s) != fresh_total:
+        seed_clean = (
+            (len(retained.token_ids) - new_fixed,)
+            if retained.finish_reason not in {"loop", "length"}
+            else ()
+        )
+        samples_s = sample_parallel(
+            backend,
+            reqs_s,
+            phase="rollout",
+            straggler_quorum=config.straggler_quorum,
+            straggler_grace=config.straggler_grace,
+            straggler_min_tokens=config.straggler_min_tokens,
+            seed_clean_lengths=seed_clean,
+        )
+        pool_s = fresh_total + len(seed_clean)
+        min_expected_s = (
+            max(1, max(2, int(pool_s * config.straggler_quorum)) - len(seed_clean))
+            if (
+                bool(getattr(backend, "supports_streaming_generation", False))
+                and config.straggler_quorum is not None
+                and 0.0 < config.straggler_quorum < 1.0
+                and fresh_total >= 2
+                and rem_budget > config.straggler_min_tokens
+                and max(2, int(pool_s * config.straggler_quorum)) < pool_s
+            )
+            else fresh_total
+        )
+        if len(samples_s) < min_expected_s or len(samples_s) > fresh_total:
             raise RuntimeError("backend returned an invalid sample count")
         stage_slots = 0
-        stage_measured = True
+        stage_measured = len(samples_s) == fresh_total
+        if not stage_measured:
+            slots_measured = False
         fresh_seqs: list[TokenSequence] = []
         fresh_reasons: list[str] = []
         for smp in samples_s:
@@ -445,8 +504,9 @@ def _run_exact_rollout_cis(
         if stage_measured:
             total_slots += stage_slots
 
+        n_fresh = len(fresh_seqs)
         fresh_rews = [float(val) for val in adapter.reward(prompt, fresh_seqs)]
-        if len(fresh_rews) != fresh_total or any(not isfinite(val) for val in fresh_rews):
+        if len(fresh_rews) != n_fresh or any(not isfinite(val) for val in fresh_rews):
             raise ValueError("reward must return one finite value per completion")
 
         joint_seqs = [retained.token_ids, *fresh_seqs]
@@ -455,14 +515,14 @@ def _run_exact_rollout_cis(
         win_s, lws_s, cands_s, eligible_s = _select_pool(joint_seqs, joint_rews, joint_reasons, new_fixed, s)
         sources_s = tuple(eligible_s) if len(eligible_s) < len(joint_seqs) else None
         steps.append(ConditionalISStep(
-            new_fixed, cands_s, win_s, 0, True, fresh_total,
+            new_fixed, cands_s, win_s, 0, True, n_fresh,
             stage_slots if stage_measured else None,
-            (commit_w, len(joint_seqs), 1), sources_s,
+            (commit_w, 1 + fresh_total, 1), sources_s,
         ).compact())
         retained = RetainedSequence(joint_seqs[win_s], joint_rews[win_s], new_fixed, joint_reasons[win_s])
         if retain is not None and retained.token_ids:
             retain(prompt, retained.token_ids)
-        disp, med_rem = _pool_stats(joint_seqs, lws_s, joint_reasons, new_fixed)
+        disp, med_rem = _pool_stats(joint_seqs, [r / tau for r in joint_rews], joint_reasons, new_fixed)
 
     win_tokens = retained.token_ids
     if on_commit is not None and len(win_tokens) > published_len:

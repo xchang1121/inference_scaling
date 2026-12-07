@@ -14,7 +14,7 @@
 \pi_r(y\mid x)=\frac{p(y\mid x)\exp\{r(x,y)/\tau\}}{\sum_{y'}p(y'\mid x)\exp\{r(x,y')/\tau\}}.
 ```
 
-- **精确推演条件重要性采样（Exact-Rollout CIS）**：Stage 0 从 $`p(\cdot\mid x)`$ 并行采 $`W`$ 条完整轨迹，按重要性权重 $`w_i \propto \exp\{r(x,y^{(i)})/\tau_{\mathrm{eff}}\}`$ 做置换不变分类采样（含自然终止优先与 ESS 校准温控）；在后续阶段 $`s=1,\dots,S-1`$，依据观测长度自适应锁定前缀 $`y_{1:t_s}`$，并对条件后验分布并行重采样新后缀（同时零额外算力复用已保留轨迹）：
+- **精确推演条件重要性采样（Exact-Rollout CIS）**：Stage 0 从 $`p(\cdot\mid x)`$ 并行采 $`W`$ 条完整轨迹，按重要性权重 $`w_i \propto \exp\{r(x,y^{(i)})/\tau_{\mathrm{eff}}\}`$ 做置换不变分类采样（含自然终止优先、ESS 校准温控与流式 Soft Cap 长尾软封顶）；在后续阶段 $`s=1,\dots,S-1`$，仅在未校准归一化离散度高于阈值且剩余长度充足时触发升级，依据观测长度自适应锁定前缀 $`y_{1:t_s}`$ 并对条件后验分布并行重采样新后缀（零额外算力复用已保留轨迹）：
 
 ```math
 \pi_r\!\left(y_{t_s+1:}\,\middle|\,x,y_{1:t_s}\right)

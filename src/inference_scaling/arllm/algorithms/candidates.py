@@ -1,10 +1,11 @@
 """Exact-rollout parallel sampling and single-chain candidate-tree evaluation.
 
-All artificial trajectory-truncation primitives (serial pilot gates, auxiliary
-length-window discarding, and heuristic prefix-reward straggler killing) are
-removed. Degenerate verbatim repetition loops are aborted cleanly by the backend
-with ``finish_reason="loop"``, and candidate selection applies reward-agnostic
-clean-termination priority with scale-safe ESS temperature calibration.
+Parallel streaming rollouts optionally apply reward-agnostic Soft Cap straggler
+bounding (clean-completion quorum + grace cap) to release KV cache on extreme
+tail outliers while preserving close completions. Degenerate verbatim
+repetition loops are aborted cleanly by the backend with ``finish_reason="loop"``,
+and candidate selection applies reward-agnostic clean-termination priority with
+scale-safe ESS temperature calibration.
 """
 
 from __future__ import annotations
@@ -52,31 +53,61 @@ def sample_parallel(
     requests: Sequence[GenerationRequest],
     *,
     phase: str = "rollout",
+    straggler_quorum: float | None = None,
+    straggler_grace: float = 1.15,
+    straggler_min_tokens: int = 256,
+    seed_clean_lengths: Sequence[int] = (),
 ) -> list[SequenceSample]:
     """Execute independent generation requests in parallel over batch or streaming backends.
 
     On streaming-capable backends (e.g. ``AsyncVLLMBackend`` with rollout
     scheduling enabled), submits all requests in one sealed generation session
     so first-token prefill release, multi-token scope boundaries, and backend
-    loop-guard telemetry operate natively with zero intermediate-chunk overhead
-    when ``intermediate_events=False``.
+    loop-guard telemetry operate natively.
+
+    When ``straggler_quorum`` is set in ``(0, 1)`` on a streaming backend with
+    ``max_new_tokens > straggler_min_tokens`` and quorum ``q < pool_size``,
+    enables Soft Cap straggler bounding: once ``q`` clean completions arrive
+    (including any ``seed_clean_lengths`` from a retained trajectory, with at
+    least one fresh completion), remaining active stragglers reaching
+    ``max(straggler_min_tokens, ceil(L_(q) * straggler_grace))`` tokens are
+    cancelled cleanly via ``session.stop`` to free KV cache and cut tail latency.
     """
     if not requests:
         return []
     if not bool(getattr(backend, "supports_streaming_generation", False)):
         return list(backend.sample_batch(requests))
 
+    pool_size = len(requests) + len(seed_clean_lengths)
+    quorum = (
+        max(2, int(pool_size * straggler_quorum))
+        if (straggler_quorum is not None and 0.0 < straggler_quorum < 1.0)
+        else pool_size
+    )
+    max_budget = max(req.max_new_tokens for req in requests)
+    use_soft_cap = quorum < pool_size and len(requests) >= 2 and max_budget > straggler_min_tokens
+    active_requests = (
+        [req if req.intermediate_events else replace(req, intermediate_events=True) for req in requests]
+        if use_soft_cap
+        else list(requests)
+    )
+
     session: GenerationSession = getattr(backend, "open_generation_session")()
-    buffers: dict[str, SampleBuffer] = {req.request_id: SampleBuffer() for req in requests}
-    submitted: dict[str, GenerationRequest] = {req.request_id: req for req in requests}
+    buffers: dict[str, SampleBuffer] = {req.request_id: SampleBuffer() for req in active_requests}
+    submitted: dict[str, GenerationRequest] = {req.request_id: req for req in active_requests}
     finished: set[str] = set()
+    aborted: set[str] = set()
+    clean_lengths: list[int] = [int(length) for length in seed_clean_lengths if length > 0]
+    soft_cap: int | None = None
     try:
-        session.submit(requests, phase=phase, checkpoint=None)
+        session.submit(active_requests, phase=phase, checkpoint=None)
         session.seal()
-        while len(finished) < len(requests):
+        while len(finished) + len(aborted) < len(active_requests):
             event = session.next_event()
             sample = event.delta
             key = sample.request_id
+            if key in aborted:
+                continue
             if key not in submitted or key in finished:
                 raise RuntimeError("stream returned an unknown or completed request")
             job = submitted[key]
@@ -96,7 +127,20 @@ def sample_parallel(
                 if sample.finish_reason == "length" and len(buf.tokens) != job.max_new_tokens:
                     raise RuntimeError("generation ended before its length limit without a stop")
                 finished.add(key)
-        return [buffers[req.request_id].sample() for req in requests]
+                if use_soft_cap and sample.finish_reason not in {"loop", "length"}:
+                    clean_lengths.append(len(buf.tokens))
+                    if soft_cap is None and len(clean_lengths) >= quorum:
+                        q_len = sorted(clean_lengths)[quorum - 1]
+                        soft_cap = max(straggler_min_tokens, ceil(q_len * straggler_grace))
+                        for other_req in active_requests:
+                            other = other_req.request_id
+                            if other not in finished and other not in aborted and len(buffers[other].tokens) >= soft_cap:
+                                session.stop(other)
+                                aborted.add(other)
+            elif soft_cap is not None and len(buf.tokens) >= soft_cap:
+                session.stop(key)
+                aborted.add(key)
+        return [buffers[req.request_id].sample() for req in active_requests if req.request_id in finished]
     finally:
         session.close()
 

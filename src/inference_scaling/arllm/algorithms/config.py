@@ -77,15 +77,16 @@ class ConditionalISConfig:
     - ``stages`` (S): maximum number of progressive suffix refinement stages.
 
     Internal scheduling automatically binds:
-    - pure parallel Stage-0 rollouts with zero artificial length-window
-      discarding or heuristic straggler pruning (degenerate verbatim repetition
-      loops are guarded cleanly at the backend level);
+    - parallel streaming rollouts with parameterized reward-agnostic Soft Cap
+      straggler bounding (``straggler_quorum``, ``straggler_grace``,
+      ``straggler_min_tokens``) plus backend verbatim-loop guards;
     - clean-termination priority (preferring natural ``stop``/``eos`` completions
       over context-truncated ``length`` or ``loop`` trajectories when available);
     - scale-safe permutation-invariant Categorical IS selection with calibrated
       ESS across ``M >= 2``;
     - observed-length-adaptive single-chain progressive suffix refinement with
-      stage-scaled length gating and geometric fresh-suffix decay.
+      stage-scaled length gating, uncalibrated normalized dispersion gating
+      (``escalation_min_dispersion``), and geometric fresh-suffix decay.
     """
 
     candidate_count: int
@@ -97,6 +98,15 @@ class ConditionalISConfig:
     base_block_size: int | None = None
     # Internal admission cap from the streaming scheduler; None leaves fanout uncapped.
     final_pool_limit: int | None = None
+    # Plan A latency controls (all optional, reward-agnostic):
+    # Clean-completion quorum fraction in (0, 1] before Soft Cap bounds streaming stragglers; None or 1.0 disables.
+    straggler_quorum: float | None = 0.75
+    # Grace multiplier >= 1.0 over the quorum-th clean completion length before cancelling stragglers.
+    straggler_grace: float = 1.15
+    # Minimum token length before Soft Cap engages (prevents interrupting short replies).
+    straggler_min_tokens: int = 256
+    # Minimum uncalibrated normalized pool dispersion in [0, 1] required to escalate into Stage s >= 1.
+    escalation_min_dispersion: float = 0.25
 
     def __post_init__(self) -> None:
         for name in ("candidate_count", "rollout_count", "stages", "total_length"):
@@ -106,6 +116,17 @@ class ConditionalISConfig:
             require_positive("base_block_size", self.base_block_size)
         if self.final_pool_limit is not None:
             require_positive("final_pool_limit", self.final_pool_limit)
+        if self.straggler_quorum is not None:
+            require_finite("straggler_quorum", self.straggler_quorum)
+            if not (0.0 < self.straggler_quorum <= 1.0):
+                raise ValueError("straggler_quorum must be in (0, 1] or None")
+        require_finite("straggler_grace", self.straggler_grace)
+        if self.straggler_grace < 1.0:
+            raise ValueError("straggler_grace must be at least 1.0")
+        require_positive("straggler_min_tokens", self.straggler_min_tokens)
+        require_finite("escalation_min_dispersion", self.escalation_min_dispersion)
+        if not (0.0 <= self.escalation_min_dispersion <= 1.0):
+            raise ValueError("escalation_min_dispersion must be in [0, 1]")
 
     @property
     def stage0_block_size(self) -> int:

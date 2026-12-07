@@ -202,6 +202,10 @@ SCHEMA: dict[str, Any] = {
                 "candidate_count": int,
                 "rollout_count": int,
                 "stages": int,
+                OptionalKey("straggler_quorum"): (float, None),
+                OptionalKey("straggler_grace"): float,
+                OptionalKey("straggler_min_tokens"): int,
+                OptionalKey("escalation_min_dispersion"): float,
             },
         },
     },
@@ -305,6 +309,18 @@ def validate_settings(settings: dict[str, Any]) -> None:
     for key in ("candidate_count", "rollout_count", "stages"):
         if is_cfg[key] <= 0:
             raise SettingsError(f"ar.algorithms.is.{key} must be positive")
+    if "straggler_quorum" in is_cfg and is_cfg["straggler_quorum"] is not None:
+        q = float(is_cfg["straggler_quorum"])
+        if not (0.0 < q <= 1.0):
+            raise SettingsError("ar.algorithms.is.straggler_quorum must be in (0, 1] or null")
+    if "straggler_grace" in is_cfg and float(is_cfg["straggler_grace"]) < 1.0:
+        raise SettingsError("ar.algorithms.is.straggler_grace must be at least 1.0")
+    if "straggler_min_tokens" in is_cfg and is_cfg["straggler_min_tokens"] <= 0:
+        raise SettingsError("ar.algorithms.is.straggler_min_tokens must be positive")
+    if "escalation_min_dispersion" in is_cfg:
+        d = float(is_cfg["escalation_min_dispersion"])
+        if not (0.0 <= d <= 1.0):
+            raise SettingsError("ar.algorithms.is.escalation_min_dispersion must be in [0, 1]")
     if ar["max_new_tokens"] is not None and ar["max_new_tokens"] <= 0:
         raise SettingsError("ar.max_new_tokens must be positive")
     context = ar["engine"]["context_window"]

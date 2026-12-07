@@ -266,7 +266,9 @@ Ascend 后端在 V1 worker 初始化时同步两级采样器的概率模式，�
 | `mh.frozen_history.samples` / `mixture` | 历史样本数；从历史后缀提议的概率 |
 | `mh_power.early_rejection` | 先抽接受用的均匀数，proposal 一旦不可能被接受就停止生成（见[算法说明](methods/ALGORITHMS.md#mh-early-rejection)）：链与关闭时逐步相同，被拒 proposal 的尾部不再生成；要求 `proposal_temperature` 在 $`[1/\alpha,1]`$ 内，需要 `ar.engine.backend = transformers` |
 | `mh.suffix_replay` / `mh_power.suffix_replay` | 把当前后缀作为草稿交给后端重放（见[算法说明](methods/ALGORITHMS.md#mh-suffix-replay)）：proposal 与关闭时逐 token 相同，与当前后缀相同的开头部分不调用模型；需要 `ar.engine.backend = transformers` |
-| `is.candidate_count` / `rollout_count` / `stages` | 外部唯一三维规模参数 `M / K / S`，默认 `8 / 2 / 4`（40GB FP8 与 24GB L4 预设默认 `4 / 2 / 2`；HTTP 服务支持按请求 `scaling` 字段覆盖任意子集）。内部自动完成：硬件 KV 页对齐首段检查点（昇腾 `1536` / CUDA `1024` / L4 `832`）、`B_0 // 2` 试探门控、基于未选候选实测剩余长度的几何阶段切分、衰减选择性前瞻 $K_s = \max(1, \lceil K/2^s \rceil)$、全阶段长尾停滞剪枝、ESS 温控、`S>=3, M>=4` 自动 `P=2` 多粒子块级 SMC（系统重采样 + 父粒子质量守恒）及 `block_metropolized` 选择核；完整消融对照保留在分支 `feat/converged-scaling-serve` |
+| `is.candidate_count` / `rollout_count` / `stages` | 外部核心三维规模参数 `M / K / S`，默认 `4 / 1 / 2`（全部 5 套硬件预设统一默认 `4 / 1 / 2`；HTTP 服务支持按请求 `scaling` 字段覆盖任意子集）。`K=1` 走 Exact-Rollout Conditional IS（自然终止优先 + 置换不变 ESS 校准分类采样 + 单链观测长度自适应渐进后缀重采样）；`K>=2` 走衰减选择性前瞻 $K_s = \max(1, \lceil K/2^s \rceil)$ |
+| `is.straggler_quorum` / `straggler_grace` / `straggler_min_tokens` | 可选（Plan A 流式长尾软封顶，默认 `0.75` / `1.15` / `256`；省略即启用默认值，设 `straggler_quorum=null` 或 `1.0` 关闭）。流式后端上当自然完成数达到法定人数 $q=\max(2,\lfloor \text{pool}\cdot\text{quorum}\rfloor)$ 时，将软上限设为 $\max(\text{min\_tokens}, \lceil L_{(q)}\cdot\text{grace}\rceil)$，保留宽限窗内自然完成的候选，仅通过原生 `session.stop` 提前中止极端长尾并释放 KV 缓存 |
+| `is.escalation_min_dispersion` | 可选（Plan A 奖励无关多阶段不确定性升级门控，默认 `0.25`，范围 `[0, 1]`，设为 `0.0` 关闭）。使用未校准池权重归一化离散度 $d_{\mathrm{raw}}=(1-\mathrm{ESS}(\tau)/n)/(1-1/n)$ 判断是否进入 Stage $s\ge 1$ 并按比例缩放新后缀并行数，已收敛池在 Stage 0 直接退出，高不确定池照常多阶段纠偏 |
 
 <a id="ar-defaults"></a>
 ### 默认 AR 配置
@@ -284,7 +286,7 @@ Ascend 后端在 V1 worker 初始化时同步两级采样器的概率模式，�
 | `ar.engine.context_window` / `ar.max_new_tokens` | 均为 `null`，分别读取原生上下文与剩余生成空间 |
 | `ar.thinking` / `ar.output` | 默认 xhigh、131072 思考预算；启用思考、IS/MH 作用于思考段 |
 | `ar.sampling` | `temperature=0.7`、`top_p=0.95`、`top_k=20` |
-| `ar.algorithms.is` | `candidate_count=8`、`rollout_count=2`、`stages=4`（内部自动硬件页对齐、`P=2` 多粒子 Block-SMC 与 `block_metropolized`） |
+| `ar.algorithms.is` | `candidate_count=4`、`rollout_count=1`、`stages=2`（可选低时延参数默认：`straggler_quorum=0.75`、`straggler_grace=1.15`、`straggler_min_tokens=256`、`escalation_min_dispersion=0.25`） |
 | `ar.algorithms.mh` / `mh_power` | 块长 1024，每块 3 次更新，均匀后缀；重放与提前拒绝关闭 |
 
 部署时按设备容量设置 TP/DP，校验权重、缓存、原生上下文与并发的总内存需求。
