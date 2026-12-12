@@ -35,7 +35,6 @@ from inference_scaling.serve.protocol import ProtocolError, anthropic_conversati
 from inference_scaling.serve.reasoner import Reasoner
 from inference_scaling.shared.model.output import ThinkingFormat, ThinkingParser
 from inference_scaling.shared.rng import SeedStream
-from inference_scaling.shared.sampling.conditional_is import calibrate_pool_temperature, calibrate_reward_temperature
 from inference_scaling.shared.types import pointwise
 from tests.tabular import TabularAutoregressiveBackend
 from tests.test_serve import _ChatBackend
@@ -289,14 +288,10 @@ def test_clean_termination_priority_and_m2_permutation_invariant_cis() -> None:
         select_categorical_cis,
     )
 
-    # 1) M=2 calibration + Categorical CIS is strictly permutation-invariant and prefers the higher reward.
-    tau_ab = calibrate_pool_temperature([[0.1], [2.5]], 2.0)
-    tau_ba = calibrate_pool_temperature([[2.5], [0.1]], 2.0)
-    assert tau_ab == pytest.approx(tau_ba)
-    assert tau_ab >= 2.0 * 0.20  # Respects min_scale=0.20 floor (no 40x over-sharpening).
-
-    c_hi = ConditionalCandidate((1,), (RolloutEvaluation((), 2.5, 2.5 / tau_ab),), 2.5 / tau_ab)
-    c_lo = ConditionalCandidate((0,), (RolloutEvaluation((), 0.1, 0.1 / tau_ab),), 0.1 / tau_ab)
+    # 1) Categorical CIS prefers the higher reward in either candidate order.
+    tau = 2.0
+    c_hi = ConditionalCandidate((1,), (RolloutEvaluation((), 2.5, 2.5 / tau),), 2.5 / tau)
+    c_lo = ConditionalCandidate((0,), (RolloutEvaluation((), 0.1, 0.1 / tau),), 0.1 / tau)
     wins_first = sum(select_categorical_cis((c_hi, c_lo), SeedStream(s), "m2")[0] == 0 for s in range(200))
     wins_second = sum(select_categorical_cis((c_lo, c_hi), SeedStream(s), "m2")[0] == 1 for s in range(200))
     assert wins_first > 140 and wins_second > 140
@@ -338,36 +333,6 @@ def test_clean_termination_priority_and_m2_permutation_invariant_cis() -> None:
         assert res.token_ids == (1, 2)
         assert res.stopping_reason == "eos"
         assert res.steps[0].candidate_indices == (0,)
-
-
-def test_calibrate_reward_temperature_bounds_ess_and_is_symmetric() -> None:
-    assert calibrate_reward_temperature([[1.0], [1.2], [1.4], [1.6]], 0.5) == 0.5
-    raised = calibrate_reward_temperature([[0.0], [0.0], [0.0], [10.0]], 0.25)
-    assert 0.25 < raised <= 1.0
-    lowered = calibrate_reward_temperature([[1.00], [1.01], [1.02], [1.03]], 2.0)
-    assert 1.0 <= lowered < 2.0
-    assert calibrate_reward_temperature([[10.0], [0.0], [0.0], [0.0]], 0.25) == pytest.approx(raised)
-    assert math.isfinite(calibrate_reward_temperature([[2.0], [2.0], [2.0], [2.0]], 0.5))
-
-
-def test_grouped_ess_calibration_searches_both_sides_of_the_base_temperature() -> None:
-    # This pair's ESS has an interior minimum. Both endpoints miss the band.
-    groups = [[0.9] + [0.0] * 7, [0.8]]
-    for base in (0.4, 0.16):
-        tau = calibrate_pool_temperature(groups, base)
-        weights = [sum(math.exp(r / tau) for r in group) / len(group) for group in groups]
-        ess = sum(weights) ** 2 / sum(w ** 2 for w in weights)
-        assert 1.15 <= ess <= 1.44
-        assert 0.16 < tau < 0.4
-        assert calibrate_pool_temperature([groups[1], groups[0][::-1]], base) == pytest.approx(tau)
-    assert calibrate_pool_temperature(groups, 0.24) == 0.24
-
-
-def test_grouped_ess_calibration_falls_back_to_closest_observed_ess() -> None:
-    # Even the minimum ESS is above 1.44, and sharpening to the floor makes it worse.
-    groups = [[0.6] + [0.0] * 7, [0.5]]
-    tau = calibrate_pool_temperature(groups, 0.4)
-    assert 0.15 < tau < 0.19
 
 
 def test_uncapped_40k_horizon_observed_length_adaptive_refinement_and_selective_k() -> None:

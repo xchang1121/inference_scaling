@@ -15,7 +15,6 @@ import time
 from collections import Counter
 from math import exp, log
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 
@@ -42,7 +41,7 @@ def service_time(request, index, sample):
 
 
 def coupled_runs(trials):
-    """Check scheduler equivalence with deployment ESS calibration enabled."""
+    """Check scheduler equivalence with the same seeded draws."""
     model = TabularAutoregressiveBackend({(): [.25, .25, .5], (0,): [.7, .25, .05]}, fallback=[.48, .48, .04])
     reward = pointwise(lambda prompt, tokens: .4 * sum(tokens) - .1 * len(tokens))
     sampling = SamplingConfig(eos_token_id=2)
@@ -70,13 +69,6 @@ def coupled_runs(trials):
     return cases
 
 
-# A pool-dependent ESS temperature changes the target. Hold it fixed only for
-# the two stationarity checks, keeping the adapter's weight computation intact.
-fixed_temperature = patch("inference_scaling.arllm.algorithms.candidates.calibrate_pool_temperature",
-                          new=lambda groups, base_temperature: base_temperature)
-
-
-@fixed_temperature
 def exact_transition_check():
     """Enumerate all auxiliary draws for the fixed-temperature block-Metropolized kernel.
 
@@ -156,7 +148,6 @@ def exact_transition_check():
             "transition_matrix": baseline.tolist(), "schedules": comparisons}
 
 
-@fixed_temperature
 def stationary_runs(trials):
     model = TabularAutoregressiveBackend({(): [.6, .4], (0,): [.8, .2], (1,): [.3, .7]}, fallback=[.5, .5])
     states = list(itertools.product((0, 1), repeat=3))

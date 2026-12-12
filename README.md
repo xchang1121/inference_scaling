@@ -14,7 +14,7 @@
 \pi_r(y\mid x)=\frac{p(y\mid x)\exp\{r(x,y)/\tau\}}{\sum_{y'}p(y'\mid x)\exp\{r(x,y')/\tau\}}.
 ```
 
-- **精确推演条件重要性采样（Exact-Rollout CIS）**：Stage 0 从 $`p(\cdot\mid x)`$ 并行采 $`W`$ 条完整轨迹，按重要性权重 $`w_i \propto \exp\{r(x,y^{(i)})/\tau_{\mathrm{eff}}\}`$ 做置换不变分类采样（含自然终止优先、ESS 校准温控与流式 Soft Cap 长尾软封顶）；在后续阶段 $`s=1,\dots,S-1`$，仅在未校准归一化离散度高于阈值且剩余长度充足时触发升级，依据观测长度自适应锁定前缀 $`y_{1:t_s}`$ 并对条件后验分布并行重采样新后缀（零额外算力复用已保留轨迹）：
+- **精确推演条件重要性采样（Exact-Rollout CIS）**。首轮从 $`p(\cdot\mid x)`$ 并行抽取 $`M`$ 条完整轨迹，优先保留自然结束的轨迹，按 $`w_i \propto \exp\{r(x,y^{(i)})/\tau\}`$ 重采样。各轮使用同一奖励温度 $`\tau`$。流式生成支持用 Soft Cap 限制长尾延迟。若权重离散度和剩余长度达到阈值，后续轮次复用所选轨迹，固定前缀 $`y_{1:t_s}`$ 后抽取新的后缀。此时的条件目标分布为
 
 ```math
 \pi_r\!\left(y_{t_s+1:}\,\middle|\,x,y_{1:t_s}\right)
@@ -51,7 +51,7 @@ INFERENCE_SCALING_SETTINGS=settings/presets/cuda_gpu_bf16.json python -m inferen
 | `straggler_quorum` | 可选 | `(0, 1]` 或 `null` | `0.75` | 流式长尾软封顶的干净完成法定人数比例，`q = max(2, floor(pool * quorum))`；设 `null` 或 `1.0` 关闭 |
 | `straggler_grace` | 可选 | `>= 1.0` | `1.15` | 相对第 `q` 条干净完成长度的宽限倍率，宽限窗内保留、超限极端长尾经原生 `session.stop` 中止 |
 | `straggler_min_tokens` | 可选 | 正整数 | `256` | 软封顶最低生效长度下限（短答不触发） |
-| `escalation_min_dispersion` | 可选 | `[0.0, 1.0]` | `0.25` | 进入 Stage $`s \ge 1`$ 所需的最小未校准归一化离散度 $`d_{\mathrm{raw}}=(1-\mathrm{ESS}(\tau)/n)/(1-1/n)`$；设 `0.0` 关闭离散度早退 |
+| `escalation_min_dispersion` | 可选 | `[0.0, 1.0]` | `0.25` | 进入 Stage $`s \ge 1`$ 所需的最小归一化离散度 $`d=(1-\mathrm{ESS}(\tau)/n)/(1-1/n)`$；设 `0.0` 关闭离散度早退 |
 
 - **按请求覆盖与联动项**：HTTP 接口支持在请求体 `scaling` 中按次覆盖 `candidate_count` / `rollout_count` / `stages`，`serve.max_seconds` 控制阶段间超时；奖励与温度在 `run.reward` 与 `rewards.{self_certainty,consilience,verifier}` 配置，采样/思考/流式调度在 `ar.sampling`、`ar.thinking`、`ar.output.{sampling_scope,finish_sampling}` 与 `ar.engine.rollout_scheduler` 配置。
 - 其余算法（`sample / greedy / beam / best_of_n / mh / mh_power`）、完整预设字段及 `scripts/benchmark_is_gpu.py`（`--study latency|rewards`）见 [配置说明](docs/SETTINGS.md) 与 [HTTP 服务文档](src/inference_scaling/serve/README.md)。

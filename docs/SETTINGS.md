@@ -266,9 +266,9 @@ Ascend 后端在 V1 worker 初始化时同步两级采样器的概率模式，�
 | `mh.frozen_history.samples` / `mixture` | 历史样本数；从历史后缀提议的概率 |
 | `mh_power.early_rejection` | 先抽接受用的均匀数，proposal 一旦不可能被接受就停止生成（见[算法说明](methods/ALGORITHMS.md#mh-early-rejection)）：链与关闭时逐步相同，被拒 proposal 的尾部不再生成；要求 `proposal_temperature` 在 $`[1/\alpha,1]`$ 内，需要 `ar.engine.backend = transformers` |
 | `mh.suffix_replay` / `mh_power.suffix_replay` | 把当前后缀作为草稿交给后端重放（见[算法说明](methods/ALGORITHMS.md#mh-suffix-replay)）：proposal 与关闭时逐 token 相同，与当前后缀相同的开头部分不调用模型；需要 `ar.engine.backend = transformers` |
-| `is.candidate_count` / `rollout_count` / `stages` | 外部核心三维规模参数 `M / K / S`，默认 `4 / 1 / 2`（全部 5 套硬件预设统一默认 `4 / 1 / 2`；HTTP 服务支持按请求 `scaling` 字段覆盖任意子集）。`K=1` 走 Exact-Rollout Conditional IS（自然终止优先 + 置换不变 ESS 校准分类采样 + 单链观测长度自适应渐进后缀重采样）；`K>=2` 走衰减选择性前瞻 $K_s = \max(1, \lceil K/2^s \rceil)$ |
+| `is.candidate_count` / `rollout_count` / `stages` | 外部核心三维规模参数 `M / K / S`，默认 `4 / 1 / 2`（全部 5 套硬件预设统一默认 `4 / 1 / 2`；HTTP 服务支持按请求 `scaling` 字段覆盖任意子集）。所有阶段使用所选奖励的固定温度，优先保留自然结束的轨迹。`K=1` 时根据观测长度重采样后缀，`K>=2` 时使用递减补全配额 $K_s = \max(1, \lceil K/2^s \rceil)$ |
 | `is.straggler_quorum` / `straggler_grace` / `straggler_min_tokens` | 可选（Plan A 流式长尾软封顶，默认 `0.75` / `1.15` / `256`；省略即启用默认值，设 `straggler_quorum=null` 或 `1.0` 关闭）。流式后端上当自然完成数达到法定人数 $q=\max(2,\lfloor \text{pool}\cdot\text{quorum}\rfloor)$ 时，将软上限设为 $\max(\text{min\_tokens}, \lceil L_{(q)}\cdot\text{grace}\rceil)$，保留宽限窗内自然完成的候选，仅通过原生 `session.stop` 提前中止极端长尾并释放 KV 缓存 |
-| `is.escalation_min_dispersion` | 可选（Plan A 奖励无关多阶段不确定性升级门控，默认 `0.25`，范围 `[0, 1]`，设为 `0.0` 关闭）。使用未校准池权重归一化离散度 $d_{\mathrm{raw}}=(1-\mathrm{ESS}(\tau)/n)/(1-1/n)$ 判断是否进入 Stage $s\ge 1$ 并按比例缩放新后缀并行数，已收敛池在 Stage 0 直接退出，高不确定池照常多阶段纠偏 |
+| `is.escalation_min_dispersion` | 默认 `0.25`，范围 `[0, 1]`，`0.0` 关闭离散度早停。对 $n\ge 2$ 个有效组，按重采样权重计算 $d=(1-\mathrm{ESS}/n)/(1-1/n)$。单补全时，若 $d$ 低于阈值则提前结束。多补全时，调度依据未选中的有效组计算离散度。 |
 
 <a id="ar-defaults"></a>
 ### 默认 AR 配置

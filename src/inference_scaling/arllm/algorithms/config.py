@@ -82,10 +82,9 @@ class ConditionalISConfig:
       ``straggler_min_tokens``) plus backend verbatim-loop guards;
     - clean-termination priority (preferring natural ``stop``/``eos`` completions
       over context-truncated ``length`` or ``loop`` trajectories when available);
-    - scale-safe permutation-invariant Categorical IS selection with calibrated
-      ESS across ``M >= 2``;
+    - categorical IS selection at the configured reward temperature;
     - observed-length-adaptive single-chain progressive suffix refinement with
-      stage-scaled length gating, uncalibrated normalized dispersion gating
+      stage-scaled length gating, normalized dispersion gating
       (``escalation_min_dispersion``), and geometric fresh-suffix decay.
     """
 
@@ -105,7 +104,7 @@ class ConditionalISConfig:
     straggler_grace: float = 1.15
     # Minimum token length before Soft Cap engages (prevents interrupting short replies).
     straggler_min_tokens: int = 256
-    # Minimum uncalibrated normalized pool dispersion in [0, 1] required to escalate into Stage s >= 1.
+    # Minimum normalized pool dispersion in [0, 1] required to escalate into Stage s >= 1.
     escalation_min_dispersion: float = 0.25
 
     def __post_init__(self) -> None:

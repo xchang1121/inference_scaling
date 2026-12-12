@@ -4,8 +4,7 @@ Parallel streaming rollouts optionally apply reward-agnostic Soft Cap straggler
 bounding (clean-completion quorum + grace cap) to release KV cache on extreme
 tail outliers while preserving close completions. Degenerate verbatim
 repetition loops are aborted cleanly by the backend with ``finish_reason="loop"``,
-and candidate selection applies reward-agnostic clean-termination priority with
-scale-safe ESS temperature calibration.
+and candidate selection prioritizes clean completions at a fixed reward temperature.
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ from inference_scaling.arllm.types import AutoregressiveBackend, GenerationReque
 from inference_scaling.shared.rng import SeedStream
 from inference_scaling.shared.sampling.conditional_is import (
     RolloutEvaluation,
-    calibrate_pool_temperature,
     weigh,
 )
 
@@ -388,15 +386,10 @@ def evaluate_candidates(
         priorities = [min(_finish_priority(leaf.finish_reason) for leaf in group) for group in canonical]
         best = min(priorities)
         eligible = [i for i, priority in enumerate(priorities) if priority == best]
-        raw_groups = [
-            [leaf.reward if _finish_priority(leaf.finish_reason) == best else -inf for leaf in canonical[i]]
-            for i in eligible
-        ]
-        tau_eff = calibrate_pool_temperature(raw_groups, config.reward_temperature)
-        for i, rewards in zip(eligible, raw_groups, strict=True):
+        for i in eligible:
             canonical[i] = [
-                replace(leaf, log_weight=value / tau_eff)
-                for leaf, value in zip(canonical[i], rewards, strict=True)
+                leaf if _finish_priority(leaf.finish_reason) == best else replace(leaf, log_weight=-inf)
+                for leaf in canonical[i]
             ]
 
         result = weigh([blk.token_ids for blk in canonical_blocks], canonical)

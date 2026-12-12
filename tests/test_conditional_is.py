@@ -219,12 +219,27 @@ def test_retained_loop_keeps_its_status_until_replaced(fresh):
         assert last.candidate_indices == (1,) and result.token_ids[-1] == 2
 
 
-def test_dispersion_uses_uncalibrated_group_means():
-    # At the original temperature 2 the unused groups have mean weights 2 and 4.
-    groups = [[RolloutEvaluation((), 2*np.log(w), 2*np.log(w)) for w in weights]
+@pytest.mark.parametrize("rollouts", [1, 2])
+def test_reward_temperature_is_fixed_across_stages(rollouts):
+    config = ConditionalISConfig(candidate_count=4, rollout_count=rollouts, stages=2, total_length=8,
+                                 reward_temperature=0.5, escalation_min_dispersion=0.0)
+    reward = pointwise(lambda _prompt, tokens: sum(tokens) / 100)
+    result = run_conditional_is(_backend(), (), config, reward, SeedStream(17))
+    assert len(result.steps) == 2
+    assert all(len(group.rollouts) == rollouts for group in result.steps[0].candidates)
+    for step in result.steps:
+        for group in step.candidates:
+            logs = [leaf.reward / config.reward_temperature for leaf in group.rollouts]
+            assert [leaf.log_weight for leaf in group.rollouts] == pytest.approx(logs)
+            assert group.log_weight == pytest.approx(np.log(np.mean(np.exp(logs))))
+
+
+def test_dispersion_uses_unselected_group_means():
+    # At temperature 2 the unused groups have mean weights 2 and 4.
+    groups = [[RolloutEvaluation((), 2 * np.log(w), np.log(w)) for w in weights]
               for weights in ((100,), (1, 3), (4,))]
     step = ConditionalISStep(0, weigh([(0,), (1,), (2,)], groups), 0, 0, False, 4)
-    dispersion, _ = _unused_observations(step, 1, temperature=2.)
+    dispersion, _ = _unused_observations(step, 1)
     assert dispersion == pytest.approx(0.2)
 
 

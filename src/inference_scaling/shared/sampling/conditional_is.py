@@ -1,11 +1,4 @@
-"""Conditional IS weights, calibrated Categorical IS selection, and resampling.
-
-Independent of the generation backend. Each candidate block is weighted by the
-mean ``exp(reward / temperature)`` of its completions; selection uses
-permutation-invariant exact Categorical IS with scale-safe ESS temperature
-calibration, while keeping block-Metropolized and systematic resampling helpers
-available.
-"""
+"""Fixed-temperature conditional IS weighting, selection and resampling."""
 
 from __future__ import annotations
 
@@ -146,79 +139,6 @@ def select_metropolized(candidates: Sequence[ConditionalCandidate], seeds: SeedS
     return labels[chosen]
 
 
-def calibrate_reward_temperature(
-    reward_groups: Sequence[Sequence[float]],
-    base_temperature: float,
-    *,
-    min_scale: float = 0.5,
-    max_scale: float = 4.0,
-    min_ess: float = 1.35,
-    max_ess_fraction: float = 0.85,
-) -> float:
-    """Calibrate an effective reward temperature keeping candidate ESS in a healthy band.
-
-    Symmetric (permutation-invariant) over candidate groups. Returns
-    ``base_temperature`` unchanged whenever its effective sample size is already
-    inside ``[min(min_ess, 0.7 * M), max_ess_fraction * M]``. For grouped
-    rewards, fall back to the closest observed ESS if no crossing is found.
-    """
-    m = len(reward_groups)
-    if m < 2 or any(not group for group in reward_groups):
-        return base_temperature
-
-    def ess(tau: float) -> float:
-        group_logs = [logmeanexp([value / tau for value in group]) for group in reward_groups]
-        weights = normalize_log_weights(group_logs)
-        denom = fsum(w * w for w in weights)
-        return 1.0 / denom if denom > 0 else float(m)
-
-    low_target = min(min_ess, 0.7 * m)
-    high_target = max(low_target, max_ess_fraction * m)
-    ess_base = ess(base_temperature)
-    if low_target <= ess_base <= high_target:
-        return base_temperature
-    single = all(len(group) == 1 for group in reward_groups)
-    too_low = ess_base < low_target
-    target = low_target if too_low else high_target
-
-    def gap(tau: float) -> float:
-        value = ess(tau)
-        return target - value if too_low else value - target
-
-    def crossing(outside: float, across: float) -> float:
-        # Keep the bracket oriented by the sign of the gap, independent of slope.
-        for _ in range(24):
-            mid = 0.5 * (outside + across)
-            if gap(mid) > 0:
-                outside = mid
-            else:
-                across = mid
-        return 0.5 * (outside + across) if single else across
-
-    if single:
-        # For one reward per candidate ESS is nondecreasing in temperature.
-        limit = base_temperature * (max_scale if too_low else min_scale)
-        return limit if gap(limit) >= 0 else crossing(base_temperature, limit)
-
-    # Averages of exponentials can reverse the order of two groups. Search
-    # both sides of the base temperature on a log grid and refine each first crossing.
-    best_tau = base_temperature
-    best_gap = abs(ess_base - target)
-    crossings = []
-    for scale in (min_scale, max_scale):
-        previous = base_temperature
-        for step in range(1, 25):
-            tau = base_temperature * scale ** (step / 24)
-            distance = gap(tau)
-            if distance <= 0:
-                crossings.append(crossing(previous, tau))
-                break
-            if distance < best_gap:
-                best_tau, best_gap = tau, distance
-            previous = tau
-    return min(crossings, key=lambda tau: abs(log(tau / base_temperature)), default=best_tau)
-
-
 def resample_particles(
     candidates: Sequence[ConditionalCandidate],
     count: int,
@@ -295,43 +215,6 @@ def select_categorical_cis(
     return labels[categorical_index_from_uniform(probs, u)]
 
 
-def calibrate_pool_temperature(
-    reward_groups: Sequence[Sequence[float]],
-    base_temperature: float,
-    *,
-    min_scale: float = 0.20,
-    max_scale: float = 4.0,
-    max_ess_fraction: float = 0.45,
-) -> float:
-    """Scale-safe symmetric temperature calibration for candidate pools of any size ``>= 2``.
-
-    Prevents both greedy reward-hacking (too low ESS) and near-uniform dilution
-    (too high ESS) across verifier-free rewards of differing scales while bounding
-    downward sharpening at ``min_scale`` (default ``0.20``).
-    """
-    m = len(reward_groups)
-    if m >= 3:
-        eff_max_frac = min(max_ess_fraction, 2.0 / m)
-        return calibrate_reward_temperature(
-            reward_groups,
-            base_temperature,
-            min_scale=min_scale,
-            max_scale=max_scale,
-            min_ess=1.35,
-            max_ess_fraction=max(eff_max_frac, 1.45 / m),
-        )
-    if m == 2:
-        return calibrate_reward_temperature(
-            reward_groups,
-            base_temperature,
-            min_scale=min_scale,
-            max_scale=max_scale,
-            min_ess=1.15,
-            max_ess_fraction=0.72,
-        )
-    return base_temperature
-
-
 __all__ = [
     "CandidateSummary",
     "ConditionalCandidate",
@@ -339,8 +222,6 @@ __all__ = [
     "ConditionalISStep",
     "RolloutEvaluation",
     "RolloutSummary",
-    "calibrate_pool_temperature",
-    "calibrate_reward_temperature",
     "resample_particles",
     "select_categorical_cis",
     "select_metropolized",

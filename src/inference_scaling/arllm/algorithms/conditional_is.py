@@ -7,8 +7,7 @@ External inputs fix only candidate width ``M``, lookahead count ``K`` (default
 - reward-agnostic clean-termination priority (preferring natural ``stop``/``eos``
   completions over context-truncated ``length`` or backend-guarded ``loop``
   trajectories when available);
-- scale-safe permutation-invariant Categorical IS selection with calibrated ESS
-  across ``M >= 2``;
+- categorical selection at the configured reward temperature;
 - observed-length-adaptive single-chain progressive suffix refinement with
   stage-scaled length gating and geometric fresh-suffix decay.
 """
@@ -37,11 +36,9 @@ from inference_scaling.shared.sampling.conditional_is import (
     ConditionalISStep,
     RolloutEvaluation,
     RolloutSummary,
-    calibrate_pool_temperature,
     select_categorical_cis,
     weigh,
 )
-from inference_scaling.shared.sampling.importance import logmeanexp
 from inference_scaling.shared.types import TokenBatchReward
 
 
@@ -136,28 +133,19 @@ def _align_up(value: int, quantum: int) -> int:
 
 
 def _pool_stats(
-    seqs: Sequence[TokenSequence],
-    log_weights: Sequence[float],
-    reasons: Sequence[str],
-    fixed_len: int,
+    candidates: Sequence[ConditionalCandidate],
+    eligible: Sequence[int],
 ) -> tuple[float | None, int | None]:
-    """Return ``(normalized_dispersion, median_remaining_len)`` over the eligible pool.
-
-    Normalized dispersion ``(1 - ESS / n) / (1 - 1 / n)`` lies in ``[0, 1]``
-    independently of pool size ``n >= 2`` and should be evaluated on
-    uncalibrated log-weights ``r / tau`` so ESS temperature calibration does
-    not mask genuinely converged pools.
-    """
-    pool_idx = eligible_candidate_indices(reasons)
-    rems = [len(seqs[i]) - fixed_len for i in pool_idx if len(seqs[i]) > fixed_len]
-    if not rems:
-        rems = [len(seq) - fixed_len for seq in seqs if len(seq) > fixed_len]
-    med_rem = int(round(median(rems))) if rems else None
-    return _normalized_dispersion([log_weights[i] for i in pool_idx]), med_rem
+    """Dispersion and median suffix length of the eligible single-rollout candidates."""
+    lengths = [len(candidates[i].token_ids) for i in eligible if candidates[i].token_ids]
+    if not lengths:
+        lengths = [len(c.token_ids) for c in candidates if c.token_ids]
+    med_rem = int(round(median(lengths))) if lengths else None
+    return _normalized_dispersion([candidates[i].log_weight for i in eligible]), med_rem
 
 
 def _normalized_dispersion(log_weights: Sequence[float]) -> float | None:
-    """Compute (1 - ESS/n)/(1 - 1/n) using one uncalibrated log mass per group."""
+    """Compute (1 - ESS/n)/(1 - 1/n) using one log mass per group."""
     n = len(log_weights)
     if n < 2:
         return None
@@ -175,9 +163,8 @@ def _normalized_dispersion(log_weights: Sequence[float]) -> float | None:
 def _unused_observations(
     record: ConditionalISStep,
     fixed_len: int,
-    temperature: float,
 ) -> tuple[float | None, int | None]:
-    """Use only eligible, unselected groups, before ESS temperature calibration."""
+    """Use only eligible, unselected groups."""
     group_logs: list[float] = []
     unused_rems: list[int] = []
     indices = record.candidate_indices if record.candidate_indices is not None else range(len(record.candidates))
@@ -186,17 +173,14 @@ def _unused_observations(
             continue
         candidate = record.candidates[index]
         cand_len = candidate.token_count if isinstance(candidate, CandidateSummary) else len(candidate.token_ids)
-        raw_logs = []
+        group_logs.append(candidate.log_weight)
         for leaf in candidate.rollouts:
             if leaf.log_weight == -inf:
-                raw_logs.append(-inf)
                 continue
-            raw_logs.append(leaf.reward / temperature)
             leaf_len = leaf.token_count if isinstance(leaf, RolloutSummary) else len(leaf.token_ids)
             obs_rem = record.generated_length_before + cand_len + leaf_len - fixed_len
             if obs_rem > 0:
                 unused_rems.append(obs_rem)
-        group_logs.append(logmeanexp(raw_logs))
 
     median_rem = int(round(median(unused_rems))) if unused_rems else None
     return _normalized_dispersion(group_logs), median_rem
@@ -267,7 +251,7 @@ def _run_exact_rollout_cis(
     """Left-shifted Exact-Rollout Conditional IS for ``config.rollout_count == 1``.
 
     Stage 0 samples ``M`` full trajectories in parallel and selects a winner via
-    clean-termination-prioritized, ESS-calibrated exact Categorical IS. When
+    categorical IS with clean-termination priority. When
     ``stages >= 2`` and the selected trajectory exceeds the stage-scaled
     remaining-length gate with non-trivial reward dispersion, subsequent stages
     commit an observed-length-adaptive geometric prefix and branch decaying
@@ -297,10 +281,9 @@ def _run_exact_rollout_cis(
         step_idx: int,
     ) -> tuple[int, tuple[ConditionalCandidate, ...], list[int]]:
         eligible = eligible_candidate_indices(reasons)
-        tau_eff = calibrate_pool_temperature([[rews[i]] for i in eligible], tau)
         cands = weigh(
             [seq[fixed_len:] for seq in seqs],
-            [[RolloutEvaluation((), rews[i], rews[i] / tau_eff, reasons[i])] for i in range(len(seqs))],
+            [[RolloutEvaluation((), rews[i], rews[i] / tau, reasons[i])] for i in range(len(seqs))],
         )
         win_idx, _ = select_categorical_cis(
             cands, seeds, "conditional_is", step_idx, eligible_indices=eligible,
@@ -375,7 +358,7 @@ def _run_exact_rollout_cis(
     if retain is not None and retained.token_ids:
         retain(prompt, retained.token_ids)
 
-    disp, med_rem = _pool_stats(seqs0, [r / tau for r in rews0], reasons0, 0)
+    disp, med_rem = _pool_stats(cands0, eligible0)
 
     # --- Progressive single-chain suffix refinement stages s = 1 .. stages - 1 ---
     for s in range(1, stages):
@@ -507,7 +490,7 @@ def _run_exact_rollout_cis(
         retained = RetainedSequence(joint_seqs[win_s], joint_rews[win_s], new_fixed, joint_reasons[win_s])
         if retain is not None and retained.token_ids:
             retain(prompt, retained.token_ids)
-        disp, med_rem = _pool_stats(joint_seqs, [r / tau for r in joint_rews], joint_reasons, new_fixed)
+        disp, med_rem = _pool_stats(cands_s, eligible_s)
 
     win_tokens = retained.token_ids
     if on_commit is not None and len(win_tokens) > published_len:
@@ -558,7 +541,7 @@ def run_conditional_is(
     )
     if on_commit is not None:
         on_commit(state.token_ids[:state.fixed])
-    dispersion, observed_rem = _unused_observations(record, state.fixed, config.reward_temperature)
+    dispersion, observed_rem = _unused_observations(record, state.fixed)
     steps.append(record.compact())
     del record
 
@@ -592,7 +575,7 @@ def run_conditional_is(
         )
         if on_commit is not None:
             on_commit(state.token_ids[:state.fixed])
-        dispersion, observed_rem = _unused_observations(record, state.fixed, config.reward_temperature)
+        dispersion, observed_rem = _unused_observations(record, state.fixed)
         steps.append(record.compact())
         del record
 
