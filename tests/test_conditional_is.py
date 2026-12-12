@@ -6,16 +6,20 @@ import pytest
 from inference_scaling.arllm.algorithms.conditional_is import (
     ConditionalISAdapter,
     RetainedSequence,
+    _unused_observations,
     run_conditional_is,
 )
 from inference_scaling.arllm.algorithms.config import ConditionalISConfig
 from inference_scaling.arllm.config import SamplingConfig
+from inference_scaling.arllm.types import SequenceSample
 from inference_scaling.shared.rng import SeedStream
 from inference_scaling.shared.sampling.conditional_is import (
     ConditionalCandidate,
+    ConditionalISStep,
     RolloutEvaluation,
     _metropolized_probabilities,
     select_metropolized,
+    weigh,
 )
 from inference_scaling.shared.types import pointwise
 from tests.tabular import TabularAutoregressiveBackend
@@ -167,6 +171,77 @@ def test_kept_completion_is_reused_without_rescoring() -> None:
         kept_reward = completion.reward
     assert state.token_ids == sequence and len(sequence) == 3
     assert len(scored) == evaluations == 13
+
+
+class _FinishBackend:
+    """One finish reason per batch of roots, siblings, then fresh suffixes."""
+
+    model_id = "scripted"
+
+    def __init__(self, *reasons):
+        self.reasons = iter(reasons)
+
+    def sample_batch(self, requests):
+        reason = next(self.reasons)
+        samples = []
+        for req in requests:
+            tokens = (1,) * req.max_new_tokens if reason == "length" else (1, 2 if reason == "eos" else 1)
+            samples.append(SequenceSample(
+                prefix=req.prefix, token_ids=tokens, token_logprobs=(-0.1,) * len(tokens),
+                policy_id=req.sampling.policy_id, model_id=self.model_id,
+                request_id=req.request_id, finish_reason=reason,
+            ))
+        return samples
+
+
+@pytest.mark.parametrize("root,sibling", [("loop", "eos"), ("length", "eos"), ("loop", "length")])
+def test_finish_priority_applies_within_each_group(root, sibling):
+    config = ConditionalISConfig(candidate_count=2, rollout_count=2, stages=2, total_length=4,
+                                 reward_temperature=1., base_block_size=1)
+    step, state = _step(_FinishBackend(root, sibling), config)
+    assert step.completion_index == 1 and state.finish_reason == sibling
+    for group in step.candidates:
+        assert group.rollouts[0].log_weight == -np.inf
+        assert group.log_weight == pytest.approx(group.rollouts[1].log_weight - np.log(2))
+
+
+@pytest.mark.parametrize("fresh", ["loop", "eos"])
+def test_retained_loop_keeps_its_status_until_replaced(fresh):
+    config = ConditionalISConfig(candidate_count=2, rollout_count=2, stages=2, total_length=4,
+                                 reward_temperature=1., base_block_size=1)
+    result = run_conditional_is(_FinishBackend("loop", "loop", fresh), (), config,
+                                pointwise(_reward), SeedStream(2), sampling=SamplingConfig(eos_token_id=2))
+    first, last = result.steps
+    assert first.selected.rollouts[first.completion_index].finish_reason == "loop"
+    assert last.candidates[0].rollouts[0].finish_reason == "loop"
+    assert result.stopping_reason == fresh
+    if fresh == "eos":
+        assert last.candidate_indices == (1,) and result.token_ids[-1] == 2
+
+
+def test_dispersion_uses_uncalibrated_group_means():
+    # At the original temperature 2 the unused groups have mean weights 2 and 4.
+    groups = [[RolloutEvaluation((), 2*np.log(w), 2*np.log(w)) for w in weights]
+              for weights in ((100,), (1, 3), (4,))]
+    step = ConditionalISStep(0, weigh([(0,), (1,), (2,)], groups), 0, 0, False, 4)
+    dispersion, _ = _unused_observations(step, 1, temperature=2.)
+    assert dispersion == pytest.approx(0.2)
+
+
+def test_tied_prefix_scores_do_not_favor_the_retained_slot():
+    config = ConditionalISConfig(candidate_count=2, rollout_count=2, stages=3, total_length=4,
+                                 reward_temperature=1., base_block_size=1)
+    adapter = ConditionalISAdapter(backend=_backend(), prompt=(), config=config, sampling=SamplingConfig(),
+                                   reward=pointwise(_reward), prefix_reward=lambda *_: 0.)
+    state = RetainedSequence((0, 1, 1, 0), fixed=1, finish_reason="length")
+
+    def quotas(seed):
+        step, _ = adapter.step(state, 1, SeedStream(seed))
+        return tuple(len(c.rollouts) for c in step.candidates)
+
+    draws = [quotas(i) for i in range(12)]
+    assert set(draws) == {(1, 2), (2, 1)}
+    assert draws == [quotas(i) for i in range(12)]
 
 
 def test_metropolized_index_balance_and_block_grouping() -> None:

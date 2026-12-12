@@ -35,7 +35,7 @@ from inference_scaling.serve.protocol import ProtocolError, anthropic_conversati
 from inference_scaling.serve.reasoner import Reasoner
 from inference_scaling.shared.model.output import ThinkingFormat, ThinkingParser
 from inference_scaling.shared.rng import SeedStream
-from inference_scaling.shared.sampling.conditional_is import calibrate_reward_temperature
+from inference_scaling.shared.sampling.conditional_is import calibrate_pool_temperature, calibrate_reward_temperature
 from inference_scaling.shared.types import pointwise
 from tests.tabular import TabularAutoregressiveBackend
 from tests.test_serve import _ChatBackend
@@ -286,7 +286,6 @@ def test_clean_termination_priority_and_m2_permutation_invariant_cis() -> None:
     from inference_scaling.shared.sampling.conditional_is import (
         ConditionalCandidate,
         RolloutEvaluation,
-        calibrate_pool_temperature,
         select_categorical_cis,
     )
 
@@ -349,6 +348,26 @@ def test_calibrate_reward_temperature_bounds_ess_and_is_symmetric() -> None:
     assert 1.0 <= lowered < 2.0
     assert calibrate_reward_temperature([[10.0], [0.0], [0.0], [0.0]], 0.25) == pytest.approx(raised)
     assert math.isfinite(calibrate_reward_temperature([[2.0], [2.0], [2.0], [2.0]], 0.5))
+
+
+def test_grouped_ess_calibration_searches_both_sides_of_the_base_temperature() -> None:
+    # This pair's ESS has an interior minimum. Both endpoints miss the band.
+    groups = [[0.9] + [0.0] * 7, [0.8]]
+    for base in (0.4, 0.16):
+        tau = calibrate_pool_temperature(groups, base)
+        weights = [sum(math.exp(r / tau) for r in group) / len(group) for group in groups]
+        ess = sum(weights) ** 2 / sum(w ** 2 for w in weights)
+        assert 1.15 <= ess <= 1.44
+        assert 0.16 < tau < 0.4
+        assert calibrate_pool_temperature([groups[1], groups[0][::-1]], base) == pytest.approx(tau)
+    assert calibrate_pool_temperature(groups, 0.24) == 0.24
+
+
+def test_grouped_ess_calibration_falls_back_to_closest_observed_ess() -> None:
+    # Even the minimum ESS is above 1.44, and sharpening to the floor makes it worse.
+    groups = [[0.6] + [0.0] * 7, [0.5]]
+    tau = calibrate_pool_temperature(groups, 0.4)
+    assert 0.15 < tau < 0.19
 
 
 def test_uncapped_40k_horizon_observed_length_adaptive_refinement_and_selective_k() -> None:

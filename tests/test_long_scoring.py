@@ -116,7 +116,7 @@ def test_growing_cache_matches_the_dynamic_cache_through_crops_and_row_selection
     for count, edit in ((5, None), (1, None), (1, "crop"), (2, "select"), (1, None)):
         for cache in (growing, dynamic):
             if edit == "crop":
-                cache.crop(4)
+                cache.crop(-2)  # Keep four of the six cached tokens.
             if edit == "select":
                 cache.batch_select_indices(torch.tensor([2, 0]))
         batch = 2 if edit == "select" else batch

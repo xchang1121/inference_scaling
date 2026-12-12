@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from math import exp, log
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -41,6 +42,7 @@ def service_time(request, index, sample):
 
 
 def coupled_runs(trials):
+    """Check scheduler equivalence with deployment ESS calibration enabled."""
     model = TabularAutoregressiveBackend({(): [.25, .25, .5], (0,): [.7, .25, .05]}, fallback=[.48, .48, .04])
     reward = pointwise(lambda prompt, tokens: .4 * sum(tokens) - .1 * len(tokens))
     sampling = SamplingConfig(eos_token_id=2)
@@ -68,8 +70,15 @@ def coupled_runs(trials):
     return cases
 
 
+# A pool-dependent ESS temperature changes the target. Hold it fixed only for
+# the two stationarity checks, keeping the adapter's weight computation intact.
+fixed_temperature = patch("inference_scaling.arllm.algorithms.candidates.calibrate_pool_temperature",
+                          new=lambda groups, base_temperature: base_temperature)
+
+
+@fixed_temperature
 def exact_transition_check():
-    """Enumerate all auxiliary draws and integrate the block-Metropolized weights.
+    """Enumerate all auxiliary draws for the fixed-temperature block-Metropolized kernel.
 
     For length two, M=K=2, S=2 and a retained (a,b), the independent draws are:
     retained branch e, fresh candidate c and its own d, and fresh branch f.
@@ -111,7 +120,9 @@ def exact_transition_check():
                 backend = model if scheduler is None else SimulatedBackend(model, scheduler, token_seconds=service_time)
                 adapter = ConditionalISAdapter(backend=backend, prompt=(), config=config, sampling=SamplingConfig(),
                                                 reward=pointwise(lambda prompt, tokens: reward(tokens)))
-                record, _ = adapter.step(RetainedSequence((a, b), reward((a, b))), 0, SeedStream(100))
+                # This fixed-horizon model has no EOS, including on the retained path.
+                initial = RetainedSequence((a, b), reward((a, b)), finish_reason="length")
+                record, _ = adapter.step(initial, 0, SeedStream(100))
                 proposal = second[a][e] * first[c] * second[c][d] * second[c][f]
                 labels = [(m, k) for m, cand in enumerate(record.candidates) for k in range(len(cand.rollouts))]
                 logs = np.array([
@@ -145,6 +156,7 @@ def exact_transition_check():
             "transition_matrix": baseline.tolist(), "schedules": comparisons}
 
 
+@fixed_temperature
 def stationary_runs(trials):
     model = TabularAutoregressiveBackend({(): [.6, .4], (0,): [.8, .2], (1,): [.3, .7]}, fallback=[.5, .5])
     states = list(itertools.product((0, 1), repeat=3))
@@ -155,7 +167,7 @@ def stationary_runs(trials):
     starts = np.random.default_rng(20261016).choice(len(states), size=trials, p=target)
     counts, mismatches = Counter(), 0
     for trial, index in enumerate(starts):
-        initial = RetainedSequence(states[index], reward(states[index]))
+        initial = RetainedSequence(states[index], reward(states[index]), finish_reason="length")
         results = []
         for streaming in (False, True):
             sim = SimulatedBackend(model, SchedulerConfig(max_in_flight=2), streaming=streaming, token_seconds=service_time)
@@ -235,11 +247,11 @@ def main():
     report = {"python": platform.python_version(), "numpy": np.__version__,
               "description": "CPU exact finite backend with virtual-time latency simulation"}
     report["exact_transition"] = exact_transition_check()
-    print("Exact transition matrices verified", flush=True)
+    print("Fixed-temperature transition matrices verified", flush=True)
     report["coupled_runs"] = coupled_runs(args.trials)
     print("Paired complete generation results verified", flush=True)
     report["stationarity"] = stationary_runs(args.stationary_trials)
-    print("Stationary target samples checked", flush=True)
+    print("Fixed-temperature target samples checked", flush=True)
     report["latency"] = latency_runs(args.latency_trials)
     report["wall_seconds"] = round(time.monotonic() - start, 3)
     args.output.parent.mkdir(parents=True, exist_ok=True)

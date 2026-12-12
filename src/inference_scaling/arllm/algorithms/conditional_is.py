@@ -3,8 +3,7 @@
 Candidate 0 reuses the retained complete sequence and reward without rescoring.
 External inputs fix only candidate width ``M``, lookahead count ``K`` (default
 ``1``), and maximum stage count ``S``. Internal scheduling provides:
-- pure parallel Stage-0 full-trajectory rollouts (zero serial pilot delay, zero
-  artificial length-window discarding, zero heuristic straggler killing);
+- parallel Stage-0 rollouts with an optional streaming soft cap for stragglers;
 - reward-agnostic clean-termination priority (preferring natural ``stop``/``eos``
   completions over context-truncated ``length`` or backend-guarded ``loop``
   trajectories when available);
@@ -19,7 +18,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from math import ceil, exp, fsum, isfinite
+from math import ceil, exp, fsum, inf, isfinite
 from statistics import median
 
 from inference_scaling.arllm.algorithms.candidates import (
@@ -33,6 +32,7 @@ from inference_scaling.arllm.types import AutoregressiveBackend, GenerationReque
 from inference_scaling.shared.rng import SeedStream
 from inference_scaling.shared.sampling.conditional_is import (
     CandidateSummary,
+    ConditionalCandidate,
     ConditionalISResult,
     ConditionalISStep,
     RolloutEvaluation,
@@ -41,6 +41,7 @@ from inference_scaling.shared.sampling.conditional_is import (
     select_categorical_cis,
     weigh,
 )
+from inference_scaling.shared.sampling.importance import logmeanexp
 from inference_scaling.shared.types import TokenBatchReward
 
 
@@ -121,13 +122,7 @@ class ConditionalISAdapter:
         )
         fixed = state.token_ids[:state.fixed] + candidate.token_ids
         full_tokens = fixed + completion.token_ids
-        eos_id = self.sampling.eos_token_id
-        finish_reason = (
-            "eos" if (full_tokens and eos_id is not None and full_tokens[-1] == eos_id)
-            else "length" if len(full_tokens) >= self.config.total_length
-            else "stop"
-        )
-        updated = RetainedSequence(full_tokens, completion.reward, len(fixed), finish_reason)
+        updated = RetainedSequence(full_tokens, completion.reward, len(fixed), completion.finish_reason)
         retain = getattr(self.backend, "retain_statistics", None)
         if retain is not None:
             retain(self.prompt, updated.token_ids)
@@ -158,57 +153,53 @@ def _pool_stats(
     if not rems:
         rems = [len(seq) - fixed_len for seq in seqs if len(seq) > fixed_len]
     med_rem = int(round(median(rems))) if rems else None
-    n = len(pool_idx)
+    return _normalized_dispersion([log_weights[i] for i in pool_idx]), med_rem
+
+
+def _normalized_dispersion(log_weights: Sequence[float]) -> float | None:
+    """Compute (1 - ESS/n)/(1 - 1/n) using one uncalibrated log mass per group."""
+    n = len(log_weights)
     if n < 2:
-        return None, med_rem
-    lws = [log_weights[i] for i in pool_idx]
-    peak = max(lws)
+        return None
+    peak = max(log_weights)
     if not isfinite(peak):
-        return None, med_rem
-    ws = [exp(val - peak) for val in lws]
+        return None
+    ws = [exp(val - peak) for val in log_weights]
     mean_w = fsum(ws) / n
     sec_w = fsum(w * w for w in ws) / n
-    if sec_w <= 0.0:
-        return 0.0, med_rem
     raw_disp = 1.0 - (mean_w * mean_w) / sec_w
     max_disp = 1.0 - 1.0 / n
-    return max(0.0, min(1.0, raw_disp / max_disp)), med_rem
+    return max(0.0, min(1.0, raw_disp / max_disp))
 
 
 def _unused_observations(
     record: ConditionalISStep,
     fixed_len: int,
-    *,
-    exclude_indices: set[int] | None = None,
+    temperature: float,
 ) -> tuple[float | None, int | None]:
-    """Return ``(dispersion, median_unused_remaining_len)`` from unused candidate groups."""
-    excluded = {record.selected_index} if exclude_indices is None else exclude_indices
-    unused_weights: list[list[float]] = []
+    """Use only eligible, unselected groups, before ESS temperature calibration."""
+    group_logs: list[float] = []
     unused_rems: list[int] = []
-    for index, candidate in enumerate(record.candidates):
-        if index in excluded or not candidate.rollouts:
+    indices = record.candidate_indices if record.candidate_indices is not None else range(len(record.candidates))
+    for index in indices:
+        if index == record.selected_index:
             continue
-        unused_weights.append([leaf.log_weight for leaf in candidate.rollouts])
+        candidate = record.candidates[index]
         cand_len = candidate.token_count if isinstance(candidate, CandidateSummary) else len(candidate.token_ids)
+        raw_logs = []
         for leaf in candidate.rollouts:
+            if leaf.log_weight == -inf:
+                raw_logs.append(-inf)
+                continue
+            raw_logs.append(leaf.reward / temperature)
             leaf_len = leaf.token_count if isinstance(leaf, RolloutSummary) else len(leaf.token_ids)
             obs_rem = record.generated_length_before + cand_len + leaf_len - fixed_len
             if obs_rem > 0:
                 unused_rems.append(obs_rem)
+        group_logs.append(logmeanexp(raw_logs))
 
     median_rem = int(round(median(unused_rems))) if unused_rems else None
-    if len(unused_weights) < 2:
-        return None, median_rem
-    peak = max(value for group in unused_weights for value in group)
-    if not isfinite(peak):
-        return None, median_rem
-    means = [fsum(exp(value - peak) for value in group) / len(group) for group in unused_weights]
-    seconds = [fsum(exp(2.0 * (value - peak)) for value in group) / len(group) for group in unused_weights]
-    mean = fsum(means) / len(unused_weights)
-    second = fsum(seconds) / len(unused_weights)
-    if second <= 0.0:
-        return 0.0, median_rem
-    return max(0.0, min(1.0, 1.0 - mean * mean / second)), median_rem
+    return _normalized_dispersion(group_logs), median_rem
 
 
 def _snap_block_width(raw_block: int, target_rem: int, quantum: int, rem_total: int) -> tuple[int, bool]:
@@ -290,7 +281,6 @@ def _run_exact_rollout_cis(
     stages = config.stages
     tau = config.reward_temperature
     total_len = config.total_length
-    eos_id = policy.eos_token_id
     retain = getattr(backend, "retain_statistics", None)
 
     steps: list[ConditionalISStep] = []
@@ -305,22 +295,17 @@ def _run_exact_rollout_cis(
         reasons: list[str],
         fixed_len: int,
         step_idx: int,
-    ) -> tuple[int, list[float], tuple, list[int]]:
+    ) -> tuple[int, tuple[ConditionalCandidate, ...], list[int]]:
         eligible = eligible_candidate_indices(reasons)
-        tau_eff = (
-            calibrate_pool_temperature([[rews[i]] for i in eligible], tau)
-            if len(eligible) >= 2
-            else tau
-        )
-        lws = [r / tau_eff for r in rews]
+        tau_eff = calibrate_pool_temperature([[rews[i]] for i in eligible], tau)
         cands = weigh(
             [seq[fixed_len:] for seq in seqs],
-            [[RolloutEvaluation((), rews[i], lws[i])] for i in range(len(seqs))],
+            [[RolloutEvaluation((), rews[i], rews[i] / tau_eff, reasons[i])] for i in range(len(seqs))],
         )
         win_idx, _ = select_categorical_cis(
             cands, seeds, "conditional_is", step_idx, eligible_indices=eligible,
         )
-        return win_idx, lws, cands, eligible
+        return win_idx, cands, eligible
 
     # --- Stage 0: Pure parallel full-trajectory rollouts ---
     reqs0 = [
@@ -380,7 +365,7 @@ def _run_exact_rollout_cis(
     if len(rews0) != n0 or any(not isfinite(val) for val in rews0):
         raise ValueError("reward must return one finite value per completion")
 
-    win0, lws0, cands0, eligible0 = _select_pool(seqs0, rews0, reasons0, 0, 0)
+    win0, cands0, eligible0 = _select_pool(seqs0, rews0, reasons0, 0, 0)
     sources0 = tuple(eligible0) if len(eligible0) < n0 else None
     steps.append(ConditionalISStep(
         0, cands0, win0, 0, False, n0, stage0_slots if slots_measured else None,
@@ -512,7 +497,7 @@ def _run_exact_rollout_cis(
         joint_seqs = [retained.token_ids, *fresh_seqs]
         joint_rews = [retained.reward, *fresh_rews]
         joint_reasons = [retained.finish_reason, *fresh_reasons]
-        win_s, lws_s, cands_s, eligible_s = _select_pool(joint_seqs, joint_rews, joint_reasons, new_fixed, s)
+        win_s, cands_s, eligible_s = _select_pool(joint_seqs, joint_rews, joint_reasons, new_fixed, s)
         sources_s = tuple(eligible_s) if len(eligible_s) < len(joint_seqs) else None
         steps.append(ConditionalISStep(
             new_fixed, cands_s, win_s, 0, True, n_fresh,
@@ -527,13 +512,7 @@ def _run_exact_rollout_cis(
     win_tokens = retained.token_ids
     if on_commit is not None and len(win_tokens) > published_len:
         on_commit(win_tokens)
-    reason = (
-        "deadline" if stopped_by_deadline
-        else "loop" if retained.finish_reason == "loop"
-        else "eos" if (win_tokens and eos_id is not None and win_tokens[-1] == eos_id)
-        else "length" if len(win_tokens) >= total_len
-        else "stop"
-    )
+    reason = "deadline" if stopped_by_deadline else retained.finish_reason
     return ConditionalISResult(prompt, win_tokens, tuple(steps), (total_slots if slots_measured else None), reason)
 
 
@@ -579,7 +558,7 @@ def run_conditional_is(
     )
     if on_commit is not None:
         on_commit(state.token_ids[:state.fixed])
-    dispersion, observed_rem = _unused_observations(record, state.fixed)
+    dispersion, observed_rem = _unused_observations(record, state.fixed, config.reward_temperature)
     steps.append(record.compact())
     del record
 
@@ -613,7 +592,7 @@ def run_conditional_is(
         )
         if on_commit is not None:
             on_commit(state.token_ids[:state.fixed])
-        dispersion, observed_rem = _unused_observations(record, state.fixed)
+        dispersion, observed_rem = _unused_observations(record, state.fixed, config.reward_temperature)
         steps.append(record.compact())
         del record
 
@@ -622,13 +601,7 @@ def run_conditional_is(
     forward_slots = None if any(step.forward_token_slots is None for step in steps) else sum(
         step.forward_token_slots or 0 for step in steps
     )
-    reason = (
-        "deadline" if stopped_by_deadline or not adapter.is_terminal(state)
-        else "loop" if state.finish_reason == "loop"
-        else "eos" if (state.token_ids and adapter.sampling.eos_token_id is not None and state.token_ids[-1] == adapter.sampling.eos_token_id)
-        else "length" if len(state.token_ids) >= config.total_length
-        else "stop"
-    )
+    reason = "deadline" if stopped_by_deadline else state.finish_reason
     return ConditionalISResult(adapter.prompt, state.token_ids, tuple(steps), forward_slots, reason)
 
 

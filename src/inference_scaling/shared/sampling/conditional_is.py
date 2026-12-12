@@ -28,6 +28,7 @@ class RolloutEvaluation:
     token_ids: TokenSequence
     reward: float
     log_weight: float
+    finish_reason: str = "stop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +43,7 @@ class RolloutSummary:
     token_count: int
     reward: float
     log_weight: float
+    finish_reason: str = "stop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +80,7 @@ class ConditionalISStep:
         """Only lengths and scalar statistics survive a completed step."""
         return replace(self, candidates=tuple(
             CandidateSummary(len(candidate.token_ids), tuple(
-                RolloutSummary(len(rollout.token_ids), rollout.reward, rollout.log_weight)
+                RolloutSummary(len(rollout.token_ids), rollout.reward, rollout.log_weight, rollout.finish_reason)
                 for rollout in candidate.rollouts), candidate.log_weight)
             if isinstance(candidate, ConditionalCandidate) else candidate for candidate in self.candidates))
 
@@ -157,7 +159,8 @@ def calibrate_reward_temperature(
 
     Symmetric (permutation-invariant) over candidate groups. Returns
     ``base_temperature`` unchanged whenever its effective sample size is already
-    inside ``[min(min_ess, 0.7 * M), max_ess_fraction * M]``.
+    inside ``[min(min_ess, 0.7 * M), max_ess_fraction * M]``. For grouped
+    rewards, fall back to the closest observed ESS if no crossing is found.
     """
     m = len(reward_groups)
     if m < 2 or any(not group for group in reward_groups):
@@ -174,27 +177,46 @@ def calibrate_reward_temperature(
     ess_base = ess(base_temperature)
     if low_target <= ess_base <= high_target:
         return base_temperature
-    if ess_base < low_target:
-        lo, hi = base_temperature, base_temperature * max_scale
-        if ess(hi) <= low_target:
-            return hi
+    single = all(len(group) == 1 for group in reward_groups)
+    too_low = ess_base < low_target
+    target = low_target if too_low else high_target
+
+    def gap(tau: float) -> float:
+        value = ess(tau)
+        return target - value if too_low else value - target
+
+    def crossing(outside: float, across: float) -> float:
+        # Keep the bracket oriented by the sign of the gap, independent of slope.
         for _ in range(24):
-            mid = 0.5 * (lo + hi)
-            if ess(mid) < low_target:
-                lo = mid
+            mid = 0.5 * (outside + across)
+            if gap(mid) > 0:
+                outside = mid
             else:
-                hi = mid
-        return 0.5 * (lo + hi)
-    lo, hi = base_temperature * min_scale, base_temperature
-    if ess(lo) >= high_target:
-        return lo
-    for _ in range(24):
-        mid = 0.5 * (lo + hi)
-        if ess(mid) > high_target:
-            hi = mid
-        else:
-            lo = mid
-    return 0.5 * (lo + hi)
+                across = mid
+        return 0.5 * (outside + across) if single else across
+
+    if single:
+        # For one reward per candidate ESS is nondecreasing in temperature.
+        limit = base_temperature * (max_scale if too_low else min_scale)
+        return limit if gap(limit) >= 0 else crossing(base_temperature, limit)
+
+    # Averages of exponentials can reverse the order of two groups. Search
+    # both sides of the base temperature on a log grid and refine each first crossing.
+    best_tau = base_temperature
+    best_gap = abs(ess_base - target)
+    crossings = []
+    for scale in (min_scale, max_scale):
+        previous = base_temperature
+        for step in range(1, 25):
+            tau = base_temperature * scale ** (step / 24)
+            distance = gap(tau)
+            if distance <= 0:
+                crossings.append(crossing(previous, tau))
+                break
+            if distance < best_gap:
+                best_tau, best_gap = tau, distance
+            previous = tau
+    return min(crossings, key=lambda tau: abs(log(tau / base_temperature)), default=best_tau)
 
 
 def resample_particles(
@@ -260,7 +282,9 @@ def select_categorical_cis(
     indices = list(range(len(candidates))) if eligible_indices is None else list(eligible_indices)
     if not indices:
         raise ValueError("Categorical IS selection requires at least one eligible candidate")
-    labels = [(m, k) for m in indices for k in range(len(candidates[m].rollouts))]
+    # A masked completion has zero mass but still counts toward its group's original quota.
+    labels = [(m, k) for m in indices for k, leaf in enumerate(candidates[m].rollouts)
+              if leaf.log_weight != -np.inf]
     logs = [candidates[m].rollouts[k].log_weight - log(len(candidates[m].rollouts)) for m, k in labels]
     if not all(np.isfinite(val) for val in logs):
         raise ValueError("Categorical IS selection requires finite complete rollout weights")

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from math import ceil, isfinite
+from math import ceil, inf, isfinite
 from typing import TYPE_CHECKING, NamedTuple
 
 from inference_scaling.arllm.backends.scheduling import GenerationSession, SampleBuffer
@@ -34,6 +34,12 @@ class Block(NamedTuple):
     finish_reason: str
 
 
+def _finish_priority(reason: str) -> int:
+    if reason == "loop":
+        return 2
+    return 1 if reason == "length" else 0
+
+
 def eligible_candidate_indices(reasons: Sequence[str]) -> list[int]:
     """Reward-agnostic clean-termination priority over candidate finish reasons.
 
@@ -41,11 +47,9 @@ def eligible_candidate_indices(reasons: Sequence[str]) -> list[int]:
     context-truncated ``"length"``); if none finished cleanly, falls back to
     non-loop trajectories, and finally to all candidates.
     """
-    clean = [idx for idx, reason in enumerate(reasons) if reason not in {"loop", "length"}]
-    if clean:
-        return clean
-    non_loop = [idx for idx, reason in enumerate(reasons) if reason != "loop"]
-    return non_loop if non_loop else list(range(len(reasons)))
+    priorities = [_finish_priority(reason) for reason in reasons]
+    best = min(priorities, default=0)
+    return [i for i, priority in enumerate(priorities) if priority == best]
 
 
 def sample_parallel(
@@ -173,14 +177,13 @@ def evaluate_candidates(
 
     blocks: list[Block | None] = [None] * m
     leaves: list[dict[int, RolloutEvaluation]] = [{} for _ in range(m)]
-    leaf_reasons: list[dict[int, str]] = [{} for _ in range(m)]
     planned_rollouts: list[int | None] = [None] * m
     routes: dict[str, tuple[int, int, bool]] = {}
     buffers: dict[str, list[int]] = {}
     submitted: dict[str, GenerationRequest] = {}
     finished: set[str] = set()
     evaluations = 0
-    pending: dict[tuple[int, int], tuple[int, ...]] = {}
+    pending: list[tuple[int, int, Block]] = []
 
     streaming = bool(getattr(adapter.backend, "supports_streaming_generation", False))
     need_intermediate = k_plan > 1 and width < remaining
@@ -249,7 +252,9 @@ def evaluate_candidates(
                 scored_prefixes.append((float(val), idx))
             if scored_prefixes:
                 keep_count = max(1, ceil(len(active) / 2))
-                scored_prefixes.sort(key=lambda item: (-item[0], item[1]))
+                # Equal scores must not give the retained slot a larger quota.
+                seeds.generator("conditional_is", step, "quota_ties").shuffle(scored_prefixes)
+                scored_prefixes.sort(key=lambda item: item[0], reverse=True)
                 top_set = {idx for _, idx in scored_prefixes[:keep_count]}
             else:
                 top_set = set(active)
@@ -259,24 +264,20 @@ def evaluate_candidates(
             branch(idx, count=k_plan if idx in top_set else 1)
         siblings_dispatched = True
 
-    def score(items: list[tuple[int, int, tuple[int, ...]]]) -> None:
+    def score(items: list[tuple[int, int, Block]]) -> None:
         nonlocal evaluations
         values = tuple(adapter.reward(prompt, [
-            fixed + blocks[index].token_ids + suffix  # type: ignore[union-attr]
+            fixed + blocks[index].token_ids + suffix.token_ids  # type: ignore[union-attr]
             for index, _, suffix in items
         ]))
         if len(values) != len(items) or any(not isfinite(float(value)) for value in values):
             raise ValueError("reward must return one finite value per completion")
         for (index, rollout, suffix), value in zip(items, values, strict=True):
             fval = float(value)
-            leaves[index][rollout] = RolloutEvaluation(suffix, fval, fval / config.reward_temperature)
+            leaves[index][rollout] = RolloutEvaluation(
+                suffix.token_ids, fval, fval / config.reward_temperature, suffix.finish_reason,
+            )
         evaluations += len(items)
-
-    def evaluate(index: int, rollout: int, suffix: tuple[int, ...]) -> None:
-        if not streaming:
-            pending[index, rollout] = suffix
-            return
-        score([(index, rollout, suffix)])
 
     def expected(index: int, blk: Block | None) -> int:
         planned = planned_rollouts[index]
@@ -294,8 +295,9 @@ def evaluate_candidates(
             end = state.fixed + width
             carried_block = Block(state.token_ids[state.fixed:end], "length" if end < len(state.token_ids) else "stop")
             blocks[0] = carried_block
-            leaves[0][0] = RolloutEvaluation(state.token_ids[end:], state.reward, state.reward / config.reward_temperature)
-            leaf_reasons[0][0] = state.finish_reason
+            leaves[0][0] = RolloutEvaluation(
+                state.token_ids[end:], state.reward, state.reward / config.reward_temperature, state.finish_reason,
+            )
             planned_rollouts[0] = 1 if carried_block.finish_reason != "length" or end >= len(state.token_ids) else k_plan
 
         roots = [request(index, 0, (), remaining, root=True) for index in range(carried, m)]
@@ -358,45 +360,44 @@ def evaluate_candidates(
             if event.finished:
                 blk = blocks[index]
                 assert blk is not None
-                leaf_reasons[index][rollout] = str(sample.finish_reason)
-                evaluate(index, rollout, tuple(tokens[len(blk.token_ids):] if root else tokens))
+                suffix = Block(tuple(tokens[len(blk.token_ids):] if root else tokens), str(sample.finish_reason))
+                if streaming:
+                    score([(index, rollout, suffix)])
+                else:
+                    pending.append((index, rollout, suffix))
                 del buffers[key]
 
         if pending:
-            score([(index, rollout, suffix) for (index, rollout), suffix in sorted(pending.items())])
-            pending.clear()
+            score(sorted(pending))
 
         if any(blk is None for blk in blocks):
             raise RuntimeError("stream omitted a candidate prefix")
 
         canonical: list[list[RolloutEvaluation]] = []
         canonical_blocks: list[Block] = []
-        group_reasons: list[str] = []
-        for index, (blk, group, reasons_map) in enumerate(zip(blocks, leaves, leaf_reasons, strict=True)):
+        for index, (blk, group) in enumerate(zip(blocks, leaves, strict=True)):
             complete = set(group) == set(range(expected(index, blk)))
             if not complete:
                 raise RuntimeError("stream omitted a required completion")
             assert blk is not None
             canonical_blocks.append(blk)
-            ordered_keys = sorted(group)
-            canonical.append([group[k] for k in ordered_keys])
-            rsns = [reasons_map.get(k, "stop") for k in ordered_keys]
-            if any(r not in {"loop", "length"} for r in rsns):
-                group_reasons.append("stop")
-            elif any(r != "loop" for r in rsns):
-                group_reasons.append("length")
-            else:
-                group_reasons.append("loop")
+            canonical.append([group[k] for k in range(len(group))])
 
-        eligible = eligible_candidate_indices(group_reasons)
-        if len(eligible) >= 2:
-            raw_groups = [[item.reward for item in canonical[i]] for i in eligible]
-            tau_eff = calibrate_pool_temperature(raw_groups, config.reward_temperature)
-            if tau_eff != config.reward_temperature:
-                canonical = [
-                    [replace(item, log_weight=item.reward / tau_eff) for item in group]
-                    for group in canonical
-                ]
+        # Apply the same global priority to whole groups and to siblings within
+        # mixed groups. Zero mass preserves the original denominator and leaf IDs.
+        priorities = [min(_finish_priority(leaf.finish_reason) for leaf in group) for group in canonical]
+        best = min(priorities)
+        eligible = [i for i, priority in enumerate(priorities) if priority == best]
+        raw_groups = [
+            [leaf.reward if _finish_priority(leaf.finish_reason) == best else -inf for leaf in canonical[i]]
+            for i in eligible
+        ]
+        tau_eff = calibrate_pool_temperature(raw_groups, config.reward_temperature)
+        for i, rewards in zip(eligible, raw_groups, strict=True):
+            canonical[i] = [
+                replace(leaf, log_weight=value / tau_eff)
+                for leaf, value in zip(canonical[i], rewards, strict=True)
+            ]
 
         result = weigh([blk.token_ids for blk in canonical_blocks], canonical)
         if len(finished) != len(routes):
